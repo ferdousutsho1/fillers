@@ -1,0 +1,69 @@
+import io
+
+import soundfile as sf
+
+from textcut import media
+
+
+def test_probe_wav(tone_wav):
+    info = media.probe(tone_wav)
+    assert info.sample_rate == 48000
+    assert info.channels == 2
+    assert abs(info.duration - 3.0) < 0.01
+    assert info.total_samples == 144000
+    assert info.has_video is False
+    assert info.audio_codec == "pcm_s16le"
+
+
+def test_probe_video(video_mp4):
+    info = media.probe(video_mp4)
+    assert info.has_video is True
+    assert info.fps == 25.0
+    assert info.video_codec == "h264"
+
+
+def test_probe_path_with_spaces_and_unicode(tone_wav, copy_to):
+    p = copy_to(tone_wav, "a b ü.wav")
+    info = media.probe(p)
+    assert info.path == str(p)
+    assert info.sample_rate == 48000
+
+
+def test_working_wav_reuses_pcm_source(tone_wav, tmp_path):
+    info = media.probe(tone_wav)
+    out = media.ensure_working_wav(tmp_path, info)
+    assert out == tone_wav
+    assert not (tmp_path / "cache").exists()
+
+
+def test_working_wav_extracts_from_video(video_mp4, tmp_path):
+    info = media.probe(video_mp4)
+    out = media.ensure_working_wav(tmp_path, info)
+    assert out == tmp_path / "cache" / "working.wav"
+    data, sr = sf.read(out)
+    assert sr == info.sample_rate
+
+
+def test_pcm_chunk_exact_length(tone_wav):
+    blob = media.pcm_chunk(tone_wav, 1000, 49000)
+    data, sr = sf.read(io.BytesIO(blob))
+    assert sr == 48000
+    assert data.shape == (48000, 2)
+
+
+def test_peaks_shape(tone_wav):
+    p = media.peaks(tone_wav, 0, 144000, 100)
+    assert len(p) == 100
+    assert all(lo <= hi for lo, hi in p)
+    assert max(hi for _, hi in p) > 0.1  # ffmpeg sine amplitude is 1/8
+
+
+def test_upload_audio_is_small_mono(tone_wav, tmp_path):
+    out = media.make_upload_audio(tone_wav, tmp_path / "up.ogg")
+    info = media.probe(out)
+    assert info.channels == 1
+    assert out.stat().st_size < tone_wav.stat().st_size / 5
+
+
+def test_preview_not_needed_for_h264(video_mp4, tmp_path):
+    assert media.ensure_preview(tmp_path, media.probe(video_mp4)) is None
