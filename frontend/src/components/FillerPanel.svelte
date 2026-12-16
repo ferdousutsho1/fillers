@@ -3,6 +3,7 @@
   import { app } from '../lib/app.svelte';
   import { editor } from '../lib/editor.svelte';
   import { player } from '../lib/playback/player.svelte';
+  import type { CutStyle } from '../lib/types';
   import Icon from './Icon.svelte';
 
   let listOpen = $state(true);
@@ -30,11 +31,26 @@
     show(i);
   }
 
+  // How removed fillers sound. Starts on a plain cut every time a project opens.
+  const styles: { value: CutStyle; label: string }[] = [
+    { value: 'plain', label: 'Plain cut' },
+    { value: 'silence', label: 'Silence (same length)' },
+    { value: 'gap', label: 'Gap (shorter pause)' },
+    { value: 'crossfade', label: 'Crossfade' },
+  ];
+  const fs = $derived(editor.fillerStyle);
+  function setStyle(style: CutStyle) {
+    const ms = style === 'gap' ? app.config?.gap_ms ?? 250 : style === 'crossfade' ? app.config?.crossfade_ms ?? 20 : null;
+    editor.fillerStyle = { style, ms };
+  }
+  const styleMs = () => (fs.style === 'gap' ? Math.max(1, Math.round(fs.ms ?? 250))
+    : fs.style === 'crossfade' ? Math.max(5, Math.min(100, Math.round(fs.ms ?? 20))) : null);
+
   async function removeCurrent() {
     const m = editor.current;
     if (!m || !app.project) return;
     const keep = editor.matchIndex;
-    await app.edit(() => api.cut(app.project!.id, m.first, m.last, 'filler'));
+    await app.edit(() => api.cut(app.project!.id, m.first, m.last, 'filler', fs.style, styleMs()));
     // stay at the same position: the next match slides into this index
     if (editor.matches.length) show(Math.min(keep, editor.matches.length - 1));
     else editor.matchIndex = -1;
@@ -43,7 +59,7 @@
   async function removeAll() {
     if (!app.project || !ticked.length) return;
     const n = editor.matches.length;
-    await app.edit(() => api.removeFillers(app.project!.id, ticked.map(([k]) => k)));
+    await app.edit(() => api.removeFillers(app.project!.id, ticked.map(([k]) => k), fs.style, styleMs()));
     editor.matchIndex = -1;
     app.toast(`Removed ${n} filler${n === 1 ? '' : 's'}. Undo with Ctrl+Z.`, 'success');
   }
@@ -85,11 +101,23 @@
     </ul>
   {/if}
 
+  <div class="style">
+    <label class="lbl" for="fstyle">Remove as</label>
+    <select id="fstyle" class="field" value={fs.style} onchange={(e) => setStyle((e.currentTarget as HTMLSelectElement).value as CutStyle)}>
+      {#each styles as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
+    </select>
+    {#if fs.style === 'gap' || fs.style === 'crossfade'}
+      <label class="ms"><input class="field mono" type="number" min={fs.style === 'gap' ? 1 : 5} max={fs.style === 'crossfade' ? 100 : undefined}
+        value={fs.ms} oninput={(e) => (editor.fillerStyle = { style: fs.style, ms: Number((e.currentTarget as HTMLInputElement).value) })}
+        aria-label="Length in ms" />ms</label>
+    {/if}
+  </div>
+
   <div class="acts">
     <button class="btn" onclick={removeCurrent} disabled={!editor.current}><Icon name="scissors" size={14} />Remove</button>
     <button class="btn primary" onclick={removeAll} disabled={!editor.matches.length}>Remove all {editor.matches.length || ''}</button>
   </div>
-  <p class="note">Removed fillers become ordinary cuts — you can restore any of them, and Resolve gets each one as a cut.
+  <p class="note">Only the filler is removed; the pause after it stays. Each removed filler is an ordinary cut — restore it, or change how it sounds from its marker on the timeline.
     Words like “so” or “like” are matched by spelling, so review them with ▲▼ before removing.</p>
   <button class="edit-list" onclick={() => app.go('settings')}>Edit filler list…</button>
 </aside>
@@ -113,6 +141,11 @@
   .lbl { flex: 1; }
   .n { font-size: 12px; color: var(--muted); }
   .zero { color: var(--faint); }
+  .style { display: flex; align-items: center; gap: 8px; }
+  .style .lbl { margin: 0; white-space: nowrap; font-size: 12px; color: var(--muted); }
+  .style select { flex: 1; min-width: 0; height: 32px; }
+  .ms { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
+  .ms .field { width: 58px; height: 32px; }
   .acts { display: flex; gap: 8px; }
   .acts .btn { flex: 1; justify-content: center; }
   .note { font-size: 11.5px; color: var(--muted); margin: 0; line-height: 1.5; }

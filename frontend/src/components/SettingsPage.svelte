@@ -8,6 +8,8 @@
   const c = app.config;
   let key = $state('');
   let padding = $state(c?.padding_ms ?? 30);
+  let gapMs = $state(c?.gap_ms ?? 250);
+  let xfadeMs = $state(c?.crossfade_ms ?? 20);
   let fps = $state(c?.default_fps ?? 25);
   let wpc = $state(c?.words_per_caption ?? 6);
   let maxChars = $state(c?.max_chars_per_line ?? 42);
@@ -20,7 +22,9 @@
     saving = true;
     try {
       const patch: Record<string, unknown> = {
-        padding_ms: Math.max(0, Math.round(padding)), default_fps: fps, words_per_caption: Math.max(1, Math.round(wpc)),
+        padding_ms: Math.max(0, Math.round(padding)),
+        gap_ms: Math.max(1, Math.round(gapMs)), crossfade_ms: Math.max(5, Math.min(100, Math.round(xfadeMs))),
+        default_fps: fps, words_per_caption: Math.max(1, Math.round(wpc)),
         max_chars_per_line: Math.max(10, Math.round(maxChars)), elevenlabs_model_id: model.trim() || 'scribe_v3',
         filler_categories: Object.fromEntries(cats),
       };
@@ -84,6 +88,16 @@
           <label class="lbl" for="pad">Cut padding (ms)</label>
           <input id="pad" class="field mono" type="number" min="0" max="500" bind:value={padding} />
           <p class="hint">Kept next to each cut so words aren't clipped.</p>
+        </div>
+        <div>
+          <label class="lbl" for="gapms">Gap length (ms)</label>
+          <input id="gapms" class="field mono" type="number" min="1" bind:value={gapMs} />
+          <p class="hint">Default for cuts set to “Gap”: a muted pause, never longer than what it replaces.</p>
+        </div>
+        <div>
+          <label class="lbl" for="xfms">Crossfade length (ms)</label>
+          <input id="xfms" class="field mono" type="number" min="5" max="100" bind:value={xfadeMs} />
+          <p class="hint">Default for cuts set to “Crossfade”, 5–100 ms. Softens joins that sound harsh.</p>
         </div>
         <div>
           <label class="lbl" for="fps">Timeline frame rate for audio-only</label>
