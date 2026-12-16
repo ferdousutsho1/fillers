@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 
 from . import corrections, edits as E, media
@@ -158,6 +159,18 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     app = FastAPI(title="TextCut")
     S = State(config_path or default_config_path())
     app.state.textcut = S
+
+    # Local-only safety: other websites open in the browser must not drive this server.
+    # - Host check stops DNS-rebinding pages from reading data.
+    # - Every state-changing request must carry X-TextCut, a custom header browsers won't send
+    #   cross-origin without a CORS preflight (which this server never approves).
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+    @app.middleware("http")
+    async def require_app_header(request: Request, call_next):
+        if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-textcut") != "1":
+            return JSONResponse(status_code=403, content={"detail": "Requests must come from the TextCut app."})
+        return await call_next(request)
 
     @app.exception_handler(ValueError)
     async def value_error(_: Request, exc: ValueError):

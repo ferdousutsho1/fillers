@@ -7,7 +7,8 @@ export class ApiError extends Error {}
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    // X-TextCut proves the request comes from this app (the server rejects changes without it).
+    headers: body === undefined ? { 'X-TextCut': '1' } : { 'Content-Type': 'application/json', 'X-TextCut': '1' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {

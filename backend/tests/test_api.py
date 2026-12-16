@@ -16,7 +16,7 @@ def env(tmp_path, tone_wav):
     cfg_path = tmp_path / "data" / "config.json"
     save_config(cfg, cfg_path)
     app = create_app(config_path=cfg_path)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1", headers={"X-TextCut": "1"})
     return client, app
 
 
@@ -168,6 +168,22 @@ def test_export_precise_rejected_when_unsupported(env, tone_wav, tmp_path):
     r = client.post(f"/api/projects/{pid}/export", json={"fcpxml": True, "fcpxml_mode": "precise",
                                                          "out_dir": str(tmp_path)})
     assert r.status_code == 400
+
+
+def test_rejects_foreign_host(env):
+    _, app = env
+    evil = TestClient(app, base_url="http://attacker.example")
+    assert evil.get("/api/config").status_code == 400
+
+
+def test_changes_require_textcut_header(env):
+    _, app = env
+    bare = TestClient(app, base_url="http://127.0.0.1")
+    r = bare.put("/api/config", json={"padding_ms": 50})
+    assert r.status_code == 403
+    assert bare.get("/api/config").json()["padding_ms"] == 30  # unchanged; reads still work
+    ok = bare.put("/api/config", json={"padding_ms": 50}, headers={"X-TextCut": "1"})
+    assert ok.status_code == 200
 
 
 def test_binds_localhost_only():

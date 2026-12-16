@@ -136,7 +136,8 @@ def test_local_engines_hidden_when_runtime_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "runtime_available", lambda engine: False)
     cfg = AppConfig(data_dir=tmp_path)
     save_config(cfg, tmp_path / "c.json")
-    client = TestClient(create_app(config_path=tmp_path / "c.json"))
+    client = TestClient(create_app(config_path=tmp_path / "c.json"), base_url="http://127.0.0.1",
+                        headers={"X-TextCut": "1"})
     models = client.get("/api/models").json()
     assert {m["id"] for m in models} == {"crisperwhisper", "crisperwhisper-medium", "faster-whisper-large-v3"}
     assert all(m["available"] is False for m in models)
