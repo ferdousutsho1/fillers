@@ -1,0 +1,193 @@
+import re
+import xml.etree.ElementTree as ET
+from datetime import datetime
+from fractions import Fraction
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+import numpy as np
+import soundfile as sf
+
+from textcut import media
+from textcut.edits import frame_segments
+from textcut.export import fcpxml, srt, txt, wav
+from textcut.models import EditState, Project, Transcript, Word
+
+SR = 48000
+
+
+def project_for(path: Path) -> Project:
+    info = media.probe(path)
+    now = datetime.now()
+    return Project(id="p1", name="Test", media=info, created=now, modified=now)
+
+
+def tr(words):
+    return Transcript(engine="test", model="t", words=words, speakers={"s0": "Joe", "s1": "Monica"})
+
+
+def words3(speaker="s0"):
+    return [
+        Word(id=0, text="A", start=0.0, end=0.5, speaker=speaker),
+        Word(id=1, text="um", start=0.8, end=1.1, speaker=speaker),
+        Word(id=2, text="B", start=1.6, end=2.0, speaker=speaker),
+    ]
+
+
+# ---------- WAV ----------
+
+def test_render_wav_exact_length(tone_wav, tmp_path):
+    out = wav.render_wav(tone_wav, [(0, 48000), (96000, 120000)], tmp_path / "o.wav")
+    i_src, i_out = sf.info(str(tone_wav)), sf.info(str(out))
+    assert i_out.frames == 72000
+    assert (i_out.samplerate, i_out.channels, i_out.subtype) == (i_src.samplerate, i_src.channels, i_src.subtype)
+
+
+def test_render_wav_no_click(tone_wav, tmp_path):
+    out = wav.render_wav(tone_wav, [(0, 48000), (96123, 120000)], tmp_path / "o.wav")
+    data, _ = sf.read(str(out))
+    join = 48000
+    assert np.abs(data[join - 1:join + 1]).max() < 0.01
+
+
+def test_render_wav_untouched_inside_ranges(tone_wav, tmp_path):
+    out = wav.render_wav(tone_wav, [(0, 48000), (96000, 120000)], tmp_path / "o.wav")
+    src, _ = sf.read(str(tone_wav))
+    data, _ = sf.read(str(out))
+    assert np.array_equal(data[1000:40000], src[1000:40000])
+
+
+# ---------- FCPXML ----------
+
+def _clips(root):
+    return root.findall(".//spine/asset-clip")
+
+
+def test_fcpxml_precise_uses_sample_rationals(tone_wav, tmp_path):
+    p = project_for(tone_wav)
+    out = fcpxml.write_fcpxml(p, [(48000, 96000), (100000, 120000)], "precise", 25.0, tmp_path / "t.fcpxml")
+    root = ET.parse(out).getroot()
+    assert root.tag == "fcpxml"
+    clips = _clips(root)
+    assert clips[0].get("start") == "48000/48000s"
+    assert clips[0].get("duration") == "48000/48000s"
+    assert clips[1].get("offset") == "48000/48000s"
+    assert clips[1].get("duration") == "20000/48000s"
+
+
+def test_fcpxml_snapped_frames(tone_wav, tmp_path):
+    p = project_for(tone_wav)
+    out = fcpxml.write_fcpxml(p, [(1000, 47000), (50000, 120000)], "snapped", 25.0, tmp_path / "t.fcpxml")
+    root = ET.parse(out).getroot()
+    frame = Fraction(100, 2500)
+    for c in _clips(root):
+        for attr in ("offset", "start", "duration"):
+            v = Fraction(c.get(attr).rstrip("s"))
+            assert (v / frame).denominator == 1, (attr, c.get(attr))
+
+
+def test_fcpxml_path_with_spaces_unicode(tone_wav, copy_to, tmp_path):
+    src = copy_to(tone_wav, "a b ü.wav")
+    p = project_for(src)
+    out = fcpxml.write_fcpxml(p, [(0, 48000)], "precise", 25.0, tmp_path / "t.fcpxml")
+    rep = ET.parse(out).getroot().find(".//media-rep")
+    url = rep.get("src")
+    assert url.startswith("file:///")
+    assert " " not in url
+    assert Path(unquote(urlparse(url).path).lstrip("/")) == src
+
+
+def test_fcpxml_frame_duration_ntsc(tone_wav, tmp_path):
+    p = project_for(tone_wav)
+    out = fcpxml.write_fcpxml(p, [(0, 48000)], "snapped", 29.97, tmp_path / "t.fcpxml")
+    fmt = ET.parse(out).getroot().find(".//format")
+    assert fmt.get("frameDuration") == "1001/30000s"
+
+
+def test_fcpxml_video_precise_has_connected_audio(video_mp4, tmp_path):
+    p = project_for(video_mp4)
+    ranges = [(0, 30000), (40000, 90000), (100000, 140000)]
+    out = fcpxml.write_fcpxml(p, ranges, "precise", 25.0, tmp_path / "v.fcpxml")
+    root = ET.parse(out).getroot()
+    vids = _clips(root)
+    segs = [s for s in frame_segments(ranges, SR, 25.0) if s.frames > 0]
+    assert len(vids) == len(segs)
+    assert all(v.get("srcEnable") == "video" for v in vids)
+    audios = root.findall(".//spine/asset-clip/asset-clip")
+    assert len(audios) == len(ranges)
+    assert all(a.get("lane") == "-1" and a.get("srcEnable") == "audio" for a in audios)
+    assert audios[1].get("duration") == "50000/48000s"
+
+
+# ---------- SRT ----------
+
+def _srt_blocks(path):
+    return [b for b in Path(path).read_text(encoding="utf-8").strip().split("\n\n") if b]
+
+
+def test_srt_maps_through_cuts(tmp_path):
+    cut_start, cut_end = round(0.8 * SR), round(1.57 * SR)
+    ranges = [(0, cut_start), (cut_end, 2 * SR)]
+    out = srt.write_srt(tr(words3()), ranges, SR, tmp_path / "s.srt",
+                        words_per_caption=1, max_chars=42, speaker_names=False)
+    blocks = _srt_blocks(out)
+    assert len(blocks) == 2
+    assert "um" not in out.read_text(encoding="utf-8")
+    expected = 1.6 - (cut_end - cut_start) / SR
+    m = re.search(r"(\d\d):(\d\d):(\d\d),(\d\d\d) -->", blocks[1])
+    secs = int(m[3]) + int(m[4]) / 1000
+    assert abs(secs - expected) < 0.0015
+
+
+def test_srt_one_word_per_caption(tmp_path):
+    out = srt.write_srt(tr(words3()), [(0, 2 * SR)], SR, tmp_path / "s.srt",
+                        words_per_caption=1, max_chars=42, speaker_names=False)
+    assert len(_srt_blocks(out)) == 3
+
+
+def test_srt_groups_words(tmp_path):
+    out = srt.write_srt(tr(words3()), [(0, 2 * SR)], SR, tmp_path / "s.srt",
+                        words_per_caption=6, max_chars=42, speaker_names=False)
+    blocks = _srt_blocks(out)
+    assert len(blocks) == 1
+    assert blocks[0].splitlines()[2] == "A um B"
+
+
+def test_srt_uses_corrections(tmp_path):
+    ws = words3()
+    ws[2] = ws[2].model_copy(update={"corrected": "Monica"})
+    out = srt.write_srt(tr(ws), [(0, 2 * SR)], SR, tmp_path / "s.srt",
+                        words_per_caption=6, max_chars=42, speaker_names=False)
+    assert "Monica" in out.read_text(encoding="utf-8")
+    assert " B" not in out.read_text(encoding="utf-8")
+
+
+def test_srt_breaks_on_speaker_and_names(tmp_path):
+    ws = words3()
+    ws[2] = ws[2].model_copy(update={"speaker": "s1"})
+    out = srt.write_srt(tr(ws), [(0, 2 * SR)], SR, tmp_path / "s.srt",
+                        words_per_caption=6, max_chars=42, speaker_names=True)
+    blocks = _srt_blocks(out)
+    assert len(blocks) == 2
+    assert blocks[0].splitlines()[2].startswith("Joe: ")
+    assert blocks[1].splitlines()[2].startswith("Monica: ")
+
+
+def test_srt_wraps_long_lines(tmp_path):
+    ws = [Word(id=i, text="word%02d" % i, start=i * 0.3, end=i * 0.3 + 0.25, speaker="s0") for i in range(12)]
+    out = srt.write_srt(tr(ws), [(0, 5 * SR)], SR, tmp_path / "s.srt",
+                        words_per_caption=12, max_chars=20, speaker_names=False)
+    for b in _srt_blocks(out):
+        lines = b.splitlines()[2:]
+        assert len(lines) <= 2
+        assert all(len(l) <= 20 for l in lines)
+
+
+# ---------- TXT ----------
+
+def test_txt_paragraphs_without_deleted(tmp_path):
+    ws = words3()
+    ws[2] = ws[2].model_copy(update={"speaker": "s1"})
+    ranges = [(0, round(0.8 * SR)), (round(1.57 * SR), 2 * SR)]
+    out = txt.write_txt(tr(ws), ranges, SR, tmp_path / "t.txt")
+    assert out.read_text(encoding="utf-8").strip() == "Joe: A\n\nMonica: B"

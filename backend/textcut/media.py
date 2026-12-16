@@ -47,6 +47,8 @@ def probe(path: Path) -> MediaInfo:
         has_video=video is not None,
         fps=fps,
         video_codec=video["codec_name"] if video is not None else None,
+        width=int(video["width"]) if video is not None and video.get("width") else None,
+        height=int(video["height"]) if video is not None and video.get("height") else None,
         audio_codec=audio["codec_name"],
         total_samples=total,
     )

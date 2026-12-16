@@ -49,6 +49,8 @@ class MediaInfo(BaseModel):
     has_video: bool
     fps: float | None = None
     video_codec: str | None = None
+    width: int | None = None
+    height: int | None = None
     audio_codec: str
     total_samples: int
 
