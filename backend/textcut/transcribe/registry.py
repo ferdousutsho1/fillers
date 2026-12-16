@@ -1,8 +1,95 @@
-"""Local model catalog. Filled in by Task 16; until then only ElevenLabs is available."""
+"""Local model catalog: download, list, delete, and build transcribers. Runs on faster-whisper (no PyTorch)."""
 from __future__ import annotations
 
+import importlib.util
+import shutil
 from pathlib import Path
+from typing import Callable, Literal
+
+from pydantic import BaseModel
+
+from ..jobs import UserError
+
+COMPLETE_MARKER = ".textcut-complete"
+
+
+class ModelSpec(BaseModel):
+    id: str
+    name: str
+    size_gb: float
+    engine: Literal["faster-whisper"] = "faster-whisper"
+    hf_repo: str
+    notes: str
+    keeps_fillers: bool
+    initial_prompt: str | None = None
+
+
+CATALOG: list[ModelSpec] = [
+    ModelSpec(id="crisperwhisper", name="CrisperWhisper", size_gb=3.1, hf_repo="nyrahealth/faster_CrisperWhisper",
+              keeps_fillers=True,
+              notes="Verbatim: keeps um/uh and stutters. Non-commercial licence (fine for personal use). "
+                    "Word timings slightly less precise than Scribe."),
+    ModelSpec(id="faster-whisper-large-v3", name="Whisper large-v3", size_gb=3.1, hf_repo="Systran/faster-whisper-large-v3",
+              keeps_fillers=False,
+              notes="Fast and accurate on clean speech.",
+              # Nudges Whisper to write fillers instead of cleaning them up.
+              initial_prompt="Umm, let me think, uh, like, hmm. Okay, so, um, here's what I, uh, mean."),
+]
+
+
+def spec(model_id: str) -> ModelSpec:
+    for m in CATALOG:
+        if m.id == model_id:
+            return m
+    raise ValueError(f"Unknown local model: {model_id}")
+
+
+def models_root(data_dir: Path) -> Path:
+    return Path(data_dir) / "models"
+
+
+def model_dir(data_dir: Path, model_id: str) -> Path:
+    return models_root(data_dir) / model_id
+
+
+def installed(data_dir: Path) -> list[str]:
+    return [m.id for m in CATALOG if (model_dir(data_dir, m.id) / COMPLETE_MARKER).exists()]
+
+
+def runtime_available() -> bool:
+    return all(importlib.util.find_spec(n) is not None for n in ("faster_whisper", "huggingface_hub"))
+
+
+def _snapshot_download():
+    from huggingface_hub import snapshot_download
+    return snapshot_download
+
+
+def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], None]) -> None:
+    s = spec(model_id)
+    d = model_dir(data_dir, model_id)
+    d.mkdir(parents=True, exist_ok=True)
+    on_progress(0.05, f"Downloading {s.name} (~{s.size_gb:g} GB)…")
+    try:
+        _snapshot_download()(repo_id=s.hf_repo, local_dir=str(d))
+    except Exception as e:
+        raise UserError(f"Download of {s.name} failed: {type(e).__name__}: {e}"[:400]) from None
+    (d / COMPLETE_MARKER).write_text("ok")
+    on_progress(1.0, f"{s.name} ready")
+
+
+def delete(data_dir: Path, model_id: str) -> None:
+    spec(model_id)
+    shutil.rmtree(model_dir(data_dir, model_id), ignore_errors=True)
 
 
 def make_transcriber(engine: str, model: str | None, data_dir: Path):
-    raise ValueError(f"Unknown transcription engine: {engine}")
+    s = spec(model or "")
+    if engine != s.engine:
+        raise ValueError(f"Model {s.id} runs on {s.engine}, not {engine}")
+    if s.id not in installed(data_dir):
+        raise ValueError(f"{s.name} is not downloaded yet. Get it on the Models page.")
+    if not runtime_available():
+        raise ValueError("Local transcription isn't installed. Run setup_local_models.bat first.")
+    from .local_faster_whisper import FasterWhisperTranscriber
+    return FasterWhisperTranscriber(s, model_dir(data_dir, s.id))

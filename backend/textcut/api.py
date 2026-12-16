@@ -409,6 +409,32 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         return {"files": [str(f) for f in files], "out_dir": str(out_dir),
                 "duration": E.output_length(ranges) / sr}
 
+    # ---------- local models ----------
+    @app.get("/api/models")
+    def models():
+        from .transcribe import registry
+        inst = set(registry.installed(S.cfg.data_dir))
+        avail = registry.runtime_available()
+        return [{**m.model_dump(exclude={"initial_prompt"}), "installed": m.id in inst, "available": avail}
+                for m in registry.CATALOG]
+
+    @app.post("/api/models/{mid}/download")
+    def download_model(mid: str):
+        from .transcribe import registry
+        registry.spec(mid)
+        if not registry.runtime_available():
+            raise HTTPException(400, "Local transcription isn't installed. Run setup_local_models.bat first.")
+        if any(j.kind == f"download:{mid}" for j in S.jobs.running()):
+            raise HTTPException(409, "Already downloading")
+        return {"job_id": S.jobs.start(f"download:{mid}",
+                                       lambda job: registry.download(S.cfg.data_dir, mid, job.progress))}
+
+    @app.delete("/api/models/{mid}")
+    def delete_model(mid: str):
+        from .transcribe import registry
+        registry.delete(S.cfg.data_dir, mid)
+        return {"ok": True}
+
     # ---------- native pickers ----------
     @app.post("/api/pick-file")
     def pick_file():
