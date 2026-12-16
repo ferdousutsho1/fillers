@@ -8,3 +8,4 @@ frontend/dist/
 Test File/
 *.egg-info/
 resolve-test/
+.dev-data/

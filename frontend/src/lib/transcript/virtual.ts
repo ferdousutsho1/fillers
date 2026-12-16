@@ -1,0 +1,84 @@
+import type { Range, Word } from '../types';
+
+export interface Paragraph {
+  first: number; // word indices, inclusive
+  last: number;
+  speaker: string | null;
+  speakerStart: boolean; // first paragraph of a speaker turn (shows the name)
+}
+
+/** Group words into paragraphs: new speaker, a pause longer than `pause` s, or `maxWords` reached. */
+export function buildParagraphs(words: Word[], pause = 2.5, maxWords = 80): Paragraph[] {
+  const out: Paragraph[] = [];
+  let cur: Paragraph | null = null;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const prev = words[i - 1];
+    const newSpeaker = !prev || w.speaker !== prev.speaker;
+    if (!cur || newSpeaker || w.start - prev.end > pause || i - cur.first >= maxWords) {
+      cur = { first: i, last: i, speaker: w.speaker, speakerStart: newSpeaker };
+      out.push(cur);
+    } else {
+      cur.last = i;
+    }
+  }
+  return out;
+}
+
+function indexAt(prefix: number[], y: number): number {
+  // prefix[i] = top of item i; prefix has n+1 entries
+  let lo = 0, hi = prefix.length - 2;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (prefix[mid] <= y) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
+export function prefixSums(heights: number[]): number[] {
+  const p = new Array(heights.length + 1);
+  p[0] = 0;
+  for (let i = 0; i < heights.length; i++) p[i + 1] = p[i] + heights[i];
+  return p;
+}
+
+export function visibleParagraphs(heights: number[], scrollTop: number, viewport: number, overscan = 5,
+  prefix: number[] = prefixSums(heights)) {
+  const n = heights.length;
+  if (!n) return { first: 0, last: -1, offsetTop: 0, total: 0 };
+  const total = prefix[n];
+  const a = indexAt(prefix, Math.max(0, Math.min(scrollTop, total)));
+  const b = indexAt(prefix, Math.max(0, Math.min(scrollTop + viewport, total)));
+  const first = Math.max(0, a - overscan);
+  const last = Math.min(n - 1, b + overscan);
+  return { first, last, offsetTop: prefix[first], total };
+}
+
+/** Indices of words with no kept audio (fully inside cuts). One sweep over sorted words and ranges. */
+export function deletedWords(words: Word[], ranges: Range[], sr: number): Set<number> {
+  const out = new Set<number>();
+  let r = 0;
+  for (let i = 0; i < words.length; i++) {
+    const s = Math.round(words[i].start * sr);
+    const e = Math.max(Math.round(words[i].end * sr), s + 1);
+    while (r < ranges.length && ranges[r][1] <= s) r++;
+    // overlaps any kept range starting at r?
+    let kept = false;
+    for (let k = r; k < ranges.length && ranges[k][0] < e; k++) {
+      if (ranges[k][1] > s) { kept = true; break; }
+    }
+    if (!kept) out.add(i);
+  }
+  return out;
+}
+
+/** Index of the last word starting at or before `sample` (-1 before the first word). */
+export function wordAt(words: Word[], sample: number, sr: number): number {
+  const t = sample / sr;
+  let lo = 0, hi = words.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (words[mid].start <= t) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return ans;
+}

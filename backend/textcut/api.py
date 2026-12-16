@@ -327,8 +327,10 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         original = p0.transcript.words[body.word_id].display
         p = S.mutate(pid, lambda p: p.model_copy(
             update={"transcript": corrections.correct_word(p.transcript, body.word_id, body.text)}))
-        others = [i for i in corrections.find_occurrences(p.transcript, original) if i != body.word_id] \
-            if original.strip() and original.strip().lower() != body.text.strip().lower() else []
+        # Offer "replace all" for occurrences that would actually change (case-only fixes included).
+        others = [i for i in corrections.find_occurrences(p.transcript, original)
+                  if i != body.word_id and p.transcript.words[i].display != body.text] \
+            if original.strip() and original != body.text else []
         return {**S.view(p), "original": original, "other_occurrences": len(others)}
 
     @app.post("/api/projects/{pid}/replace-all")

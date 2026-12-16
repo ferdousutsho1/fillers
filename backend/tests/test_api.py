@@ -118,6 +118,18 @@ def test_correct_and_replace_all(env, tone_wav):
     assert v["speakers"] == {"s0": "Joe"}
 
 
+def test_case_only_correction_offers_replace_all(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    p = app.state.textcut.store.load(pid)
+    words = list(p.transcript.words)
+    words[2] = words[2].model_copy(update={"text": "monika"})
+    words[0] = words[0].model_copy(update={"text": "monika"})
+    app.state.textcut.store.save(p.model_copy(update={"transcript": p.transcript.model_copy(update={"words": words})}))
+    r = client.post(f"/api/projects/{pid}/correct", json={"word_id": 0, "text": "Monika"}).json()
+    assert r["other_occurrences"] == 1  # word 2 ("monika"); word 4 already reads "Monika"
+
+
 def test_audio_chunk_and_cap(env, tone_wav):
     client, app = env
     pid = make_project(client, app, tone_wav)
