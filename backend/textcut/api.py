@@ -1,0 +1,454 @@
+"""HTTP API (localhost only). Every edit returns an EditView so the UI stays in sync with one model."""
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import corrections, edits as E, media
+from .config import AppConfig, config_path as default_config_path, load_config, save_config
+from .export import fcpxml as fcpxml_mod
+from .export.srt import write_srt
+from .export.txt import write_txt
+from .export.wav import render_wav
+from .fillers import find_fillers
+from .history import History, ProjectState
+from .jobs import JobManager
+from .models import Project
+from .project_store import ProjectStore
+from .transcription import run_transcription
+
+MAX_CHUNK_SECONDS = 30
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
+class State:
+    def __init__(self, config_path: Path):
+        self.config_path = config_path
+        self.cfg: AppConfig = load_config(config_path)
+        self.store = ProjectStore(self.cfg.data_dir / "projects")
+        self.jobs = JobManager()
+        self.histories: dict[str, History] = {}
+        self.locks: dict[str, threading.Lock] = {}
+        self._glock = threading.Lock()
+
+    def lock(self, pid: str) -> threading.Lock:
+        with self._glock:
+            return self.locks.setdefault(pid, threading.Lock())
+
+    def history(self, pid: str) -> History:
+        return self.histories.setdefault(pid, History())
+
+    def load(self, pid: str) -> Project:
+        try:
+            return self.store.load(pid)
+        except KeyError:
+            raise HTTPException(404, "Project not found")
+
+    def transcribed(self, pid: str) -> Project:
+        p = self.load(pid)
+        if p.transcript is None:
+            raise HTTPException(400, "This project hasn't been transcribed yet.")
+        return p
+
+    def working_wav(self, p: Project) -> Path:
+        return media.ensure_working_wav(self.store.dir(p.id), p.media)
+
+    def view(self, p: Project) -> dict:
+        h = self.history(p.id)
+        st = ProjectState.of(p)
+        return {"edits": p.edits.model_dump(), "keep_ranges": E.keep_ranges(p.edits, p.media.total_samples),
+                "corrected": {str(k): v for k, v in st.corrected.items()}, "speakers": st.speakers,
+                "can_undo": h.can_undo, "can_redo": h.can_redo}
+
+    def mutate(self, pid: str, fn) -> Project:
+        """Apply fn(project) -> project under the project lock, as one undo step."""
+        with self.lock(pid):
+            p = self.load(pid)
+            before = ProjectState.of(p)
+            p2 = fn(p)
+            if ProjectState.of(p2) != before:
+                self.history(pid).push(before)
+                p2 = self.store.save(p2)
+            return p2
+
+
+# ---------- request bodies ----------
+
+class ConfigUpdate(BaseModel):
+    elevenlabs_api_key: str | None = None
+    elevenlabs_model_id: str | None = None
+    padding_ms: int | None = None
+    default_fps: float | None = None
+    words_per_caption: int | None = None
+    max_chars_per_line: int | None = None
+    theme: Literal["system", "dark", "light"] | None = None
+    filler_categories: dict | None = None
+
+
+class NewProject(BaseModel):
+    media_path: str
+
+
+class Relink(BaseModel):
+    media_path: str
+
+
+class TranscribeReq(BaseModel):
+    engine: str = "elevenlabs"
+    model: str | None = None
+
+
+class CutReq(BaseModel):
+    first_word: int
+    last_word: int
+    origin: Literal["text", "filler"] = "text"
+
+
+class RangeReq(BaseModel):
+    start: int
+    end: int
+
+
+class TrimReq(BaseModel):
+    cut_id: str
+    start: int
+    end: int
+
+
+class FillerRemoveReq(BaseModel):
+    categories: list[str]
+
+
+class CorrectReq(BaseModel):
+    word_id: int
+    text: str
+
+
+class ReplaceReq(BaseModel):
+    find: str
+    replace: str
+
+
+class SpeakerReq(BaseModel):
+    id: str
+    name: str
+
+
+class ExportReq(BaseModel):
+    wav: bool = False
+    fcpxml: bool = False
+    fcpxml_mode: Literal["precise", "snapped"] = "snapped"
+    srt: bool = False
+    srt_timing: Literal["wav", "timeline"] = "wav"
+    txt: bool = False
+    fps: float | None = None
+    out_dir: str | None = None
+    words_per_caption: int | None = None
+    max_chars: int | None = None
+    speaker_names: bool = False
+
+
+def create_app(config_path: Path | None = None) -> FastAPI:
+    app = FastAPI(title="TextCut")
+    S = State(config_path or default_config_path())
+    app.state.textcut = S
+
+    @app.exception_handler(ValueError)
+    async def value_error(_: Request, exc: ValueError):
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    # ---------- config ----------
+    def config_view() -> dict:
+        d = S.cfg.model_dump(mode="json", exclude={"elevenlabs_api_key"})
+        d["has_api_key"] = bool(S.cfg.elevenlabs_api_key)
+        d["precise_fcpxml_supported"] = fcpxml_mod.PRECISE_FCPXML_SUPPORTED
+        return d
+
+    @app.get("/api/config")
+    def get_config():
+        return config_view()
+
+    @app.put("/api/config")
+    def put_config(body: ConfigUpdate):
+        upd = body.model_dump(exclude_none=True)
+        if "elevenlabs_api_key" in upd:
+            upd["elevenlabs_api_key"] = upd["elevenlabs_api_key"].strip() or None
+        S.cfg = AppConfig.model_validate({**S.cfg.model_dump(), **upd})
+        save_config(S.cfg, S.config_path)
+        return config_view()
+
+    # ---------- projects ----------
+    @app.get("/api/projects")
+    def list_projects():
+        return [r.model_dump(mode="json") for r in S.store.recents()]
+
+    @app.post("/api/projects")
+    def new_project(body: NewProject):
+        path = Path(body.media_path.strip().strip('"'))
+        if not path.is_file():
+            raise HTTPException(400, f"File not found: {path}")
+        try:
+            p = S.store.create(path)
+        except Exception as e:
+            raise HTTPException(400, f"Couldn't read that file as audio/video ({type(e).__name__}).")
+        return {"project": p.model_dump(mode="json"), "view": S.view(p), "media_missing": False}
+
+    @app.get("/api/projects/{pid}")
+    def get_project(pid: str):
+        p = S.load(pid)
+        return {"project": p.model_dump(mode="json"), "view": S.view(p), "media_missing": S.store.media_missing(p)}
+
+    @app.delete("/api/projects/{pid}")
+    def delete_project(pid: str):
+        S.load(pid)
+        S.store.delete(pid)
+        return {"ok": True}
+
+    @app.post("/api/projects/{pid}/relink")
+    def relink(pid: str, body: Relink):
+        p = S.store.relink(S.load(pid), Path(body.media_path.strip().strip('"')))
+        return {"project": p.model_dump(mode="json"), "view": S.view(p), "media_missing": False}
+
+    # ---------- transcription ----------
+    def make_transcriber(engine: str, model: str | None):
+        if engine == "elevenlabs":
+            from .transcribe.elevenlabs import ElevenLabsTranscriber
+            return ElevenLabsTranscriber(S.cfg.elevenlabs_api_key, model or S.cfg.elevenlabs_model_id)
+        from .transcribe import registry
+        return registry.make_transcriber(engine, model, S.cfg.data_dir)
+
+    @app.post("/api/projects/{pid}/transcribe")
+    def transcribe(pid: str, body: TranscribeReq):
+        S.load(pid)
+        tx = make_transcriber(body.engine, body.model)
+        S.histories.pop(pid, None)
+        return {"job_id": S.jobs.start("transcribe", run_transcription(S.store, pid, tx))}
+
+    @app.get("/api/jobs/{jid}")
+    def job(jid: str):
+        try:
+            return S.jobs.get(jid).model_dump(mode="json")
+        except KeyError:
+            raise HTTPException(404, "Job not found")
+
+    @app.post("/api/jobs/{jid}/cancel")
+    def cancel_job(jid: str):
+        S.jobs.cancel(jid)
+        return {"ok": True}
+
+    # ---------- edits ----------
+    @app.post("/api/projects/{pid}/cut")
+    def cut(pid: str, body: CutReq):
+        def fn(p: Project) -> Project:
+            words = p.transcript.words
+            if not (0 <= body.first_word < len(words) and 0 <= body.last_word < len(words)):
+                raise HTTPException(400, "Word out of range")
+            c = E.cut_for_words(words, body.first_word, body.last_word, p.media.sample_rate,
+                                p.media.total_samples, S.cfg.padding_ms, body.origin)
+            return p.model_copy(update={"edits": E.apply_cut(p.edits, c)})
+        S.transcribed(pid)
+        return S.view(S.mutate(pid, fn))
+
+    @app.post("/api/projects/{pid}/restore")
+    def restore(pid: str, body: RangeReq):
+        return S.view(S.mutate(pid, lambda p: p.model_copy(update={"edits": E.restore(p.edits, body.start, body.end)})))
+
+    @app.post("/api/projects/{pid}/trim")
+    def trim(pid: str, body: TrimReq):
+        def fn(p: Project) -> Project:
+            s = max(0, min(body.start, p.media.total_samples))
+            e = max(0, min(body.end, p.media.total_samples))
+            return p.model_copy(update={"edits": E.trim_cut(p.edits, body.cut_id, s, e)})
+        return S.view(S.mutate(pid, fn))
+
+    def _step(pid: str, which: str) -> dict:
+        with S.lock(pid):
+            p = S.load(pid)
+            h = S.history(pid)
+            cur = ProjectState.of(p)
+            st = h.undo(cur) if which == "undo" else h.redo(cur)
+            if st is not None:
+                p = S.store.save(st.apply_to(p))
+            return S.view(p)
+
+    @app.post("/api/projects/{pid}/undo")
+    def undo(pid: str):
+        return _step(pid, "undo")
+
+    @app.post("/api/projects/{pid}/redo")
+    def redo(pid: str):
+        return _step(pid, "redo")
+
+    # ---------- fillers ----------
+    def live_fillers(p: Project) -> dict:
+        words = p.transcript.words
+        sr = p.media.sample_rate
+        tm = E.TimeMapper(E.keep_ranges(p.edits, p.media.total_samples))
+        found = find_fillers(words, S.cfg.filler_categories)
+        out = {}
+        for key, cat in S.cfg.filler_categories.items():
+            matches = [m for m in found.get(key, [])
+                       if tm.clip(round(words[m.first].start * sr), max(round(words[m.last].end * sr),
+                                                                        round(words[m.first].start * sr) + 1))]
+            out[key] = {"label": cat.label, "default_on": cat.default_on,
+                        "matches": [{"first": m.first, "last": m.last} for m in matches]}
+        return out
+
+    @app.get("/api/projects/{pid}/fillers")
+    def fillers(pid: str):
+        return live_fillers(S.transcribed(pid))
+
+    @app.post("/api/projects/{pid}/fillers/remove")
+    def remove_fillers(pid: str, body: FillerRemoveReq):
+        def fn(p: Project) -> Project:
+            live = live_fillers(p)
+            st = p.edits
+            for key in body.categories:
+                for m in live.get(key, {}).get("matches", []):
+                    st = E.apply_cut(st, E.cut_for_words(p.transcript.words, m["first"], m["last"],
+                                                         p.media.sample_rate, p.media.total_samples,
+                                                         S.cfg.padding_ms, "filler"))
+            return p.model_copy(update={"edits": st})
+        S.transcribed(pid)
+        return S.view(S.mutate(pid, fn))
+
+    # ---------- corrections ----------
+    @app.post("/api/projects/{pid}/correct")
+    def correct(pid: str, body: CorrectReq):
+        p0 = S.transcribed(pid)
+        if not 0 <= body.word_id < len(p0.transcript.words):
+            raise HTTPException(400, "Word out of range")
+        original = p0.transcript.words[body.word_id].display
+        p = S.mutate(pid, lambda p: p.model_copy(
+            update={"transcript": corrections.correct_word(p.transcript, body.word_id, body.text)}))
+        others = [i for i in corrections.find_occurrences(p.transcript, original) if i != body.word_id] \
+            if original.strip() and original.strip().lower() != body.text.strip().lower() else []
+        return {**S.view(p), "original": original, "other_occurrences": len(others)}
+
+    @app.post("/api/projects/{pid}/replace-all")
+    def replace_all(pid: str, body: ReplaceReq):
+        S.transcribed(pid)
+        count = {"n": 0}
+
+        def fn(p: Project) -> Project:
+            t, n = corrections.replace_all(p.transcript, body.find, body.replace)
+            count["n"] = n
+            return p.model_copy(update={"transcript": t})
+        p = S.mutate(pid, fn)
+        return {"count": count["n"], "view": S.view(p)}
+
+    @app.post("/api/projects/{pid}/speakers")
+    def speakers(pid: str, body: SpeakerReq):
+        S.transcribed(pid)
+        p = S.mutate(pid, lambda p: p.model_copy(
+            update={"transcript": corrections.rename_speaker(p.transcript, body.id, body.name.strip() or body.id)}))
+        return S.view(p)
+
+    # ---------- media ----------
+    @app.get("/api/projects/{pid}/audio")
+    def audio(pid: str, start: int, end: int):
+        p = S.load(pid)
+        if end - start > MAX_CHUNK_SECONDS * p.media.sample_rate or end < start:
+            raise HTTPException(400, f"Chunk must be 0–{MAX_CHUNK_SECONDS} s")
+        return Response(media.pcm_chunk(S.working_wav(p), start, end), media_type="audio/wav",
+                        headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/projects/{pid}/peaks")
+    def peaks(pid: str, start: int, end: int, buckets: int):
+        p = S.load(pid)
+        return media.peaks(S.working_wav(p), start, end, min(max(buckets, 1), 8192))
+
+    @app.get("/api/projects/{pid}/media")
+    def video(pid: str):
+        p = S.load(pid)
+        if not p.media.has_video:
+            raise HTTPException(404, "Audio-only project")
+        path = media.ensure_preview(S.store.dir(pid), p.media) or Path(p.media.path)
+        return FileResponse(path)
+
+    # ---------- export ----------
+    @app.post("/api/projects/{pid}/export")
+    def export(pid: str, body: ExportReq):
+        p = S.load(pid)
+        if S.store.media_missing(p):
+            raise HTTPException(400, "The media file is missing. Relink it first.")
+        if body.fcpxml and body.fcpxml_mode == "precise" and not fcpxml_mod.PRECISE_FCPXML_SUPPORTED:
+            raise HTTPException(400, "Precise timelines aren't supported by Resolve; use frame-snapped.")
+        if (body.srt or body.txt) and p.transcript is None:
+            raise HTTPException(400, "Transcribe the project before exporting subtitles or text.")
+        sr = p.media.sample_rate
+        fps = body.fps or p.media.fps or S.cfg.default_fps
+        ranges = E.keep_ranges(p.edits, p.media.total_samples)
+        out_dir = Path(body.out_dir) if body.out_dir else Path(p.media.path).parent
+        out_dir.mkdir(parents=True, exist_ok=True)
+        base = out_dir / f"{p.name} - TextCut"
+        if (base.with_suffix(".wav").resolve() == Path(p.media.path).resolve()):
+            raise HTTPException(400, "Export would overwrite the original media.")
+        files = []
+        if body.wav:
+            files.append(render_wav(S.working_wav(p), ranges, base.with_suffix(".wav")))
+        if body.fcpxml:
+            files.append(fcpxml_mod.write_fcpxml(p, ranges, body.fcpxml_mode, fps, base.with_suffix(".fcpxml")))
+        if body.srt:
+            srt_ranges = ranges
+            if body.srt_timing == "timeline" and body.fcpxml_mode == "snapped":
+                srt_ranges = E.snap_ranges(ranges, sr, fps, total=p.media.total_samples)
+            files.append(write_srt(p.transcript, srt_ranges, sr, base.with_suffix(".srt"),
+                                   body.words_per_caption or S.cfg.words_per_caption,
+                                   body.max_chars or S.cfg.max_chars_per_line, body.speaker_names))
+        if body.txt:
+            files.append(write_txt(p.transcript, ranges, sr, base.with_suffix(".txt")))
+        return {"files": [str(f) for f in files], "out_dir": str(out_dir),
+                "duration": E.output_length(ranges) / sr}
+
+    # ---------- native pickers ----------
+    @app.post("/api/pick-file")
+    def pick_file():
+        return {"path": _native_dialog("file")}
+
+    @app.post("/api/pick-folder")
+    def pick_folder():
+        return {"path": _native_dialog("folder")}
+
+    @app.post("/api/open-folder")
+    def open_folder(body: Relink):
+        import os
+        path = Path(body.media_path)
+        if path.is_dir():
+            os.startfile(str(path))  # Windows only; local app
+        return {"ok": True}
+
+    if FRONTEND_DIST.exists():
+        app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
+    return app
+
+
+def _native_dialog(kind: str) -> str | None:
+    """Windows file/folder picker (browsers can't reveal real paths)."""
+    result: dict = {}
+
+    def run():
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        if kind == "file":
+            result["path"] = filedialog.askopenfilename(
+                title="Choose audio or video",
+                filetypes=[("Media", "*.wav *.mp3 *.m4a *.aac *.flac *.ogg *.mp4 *.mov *.mkv *.mxf *.avi *.webm"),
+                           ("All files", "*.*")])
+        else:
+            result["path"] = filedialog.askdirectory(title="Choose export folder")
+        root.destroy()
+
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    return result.get("path") or None
