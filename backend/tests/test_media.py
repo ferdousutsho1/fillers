@@ -44,6 +44,33 @@ def test_working_wav_extracts_from_video(video_mp4, tmp_path):
     assert sr == info.sample_rate
 
 
+def test_working_wav_concurrent_requests_extract_once(video_mp4, tmp_path, monkeypatch):
+    import threading
+    info = media.probe(video_mp4)
+    real_run, calls = media._run, []
+
+    def counting_run(args):
+        calls.append(args)
+        return real_run(args)
+
+    monkeypatch.setattr(media, "_run", counting_run)
+    results, start = [], threading.Barrier(4)
+
+    def worker():
+        start.wait()
+        results.append(media.ensure_working_wav(tmp_path, info))
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 1
+    assert len(set(results)) == 1
+    data, sr = sf.read(results[0])
+    assert sr == info.sample_rate and len(data) > 0
+
+
 def test_pcm_chunk_exact_length(tone_wav):
     blob = media.pcm_chunk(tone_wav, 1000, 49000)
     data, sr = sf.read(io.BytesIO(blob))

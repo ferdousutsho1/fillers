@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
+import threading
 from fractions import Fraction
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import soundfile as sf
@@ -54,20 +57,40 @@ def probe(path: Path) -> MediaInfo:
     )
 
 
+_build_locks: dict[str, threading.Lock] = {}
+_build_locks_guard = threading.Lock()
+
+
+def _build_lock(path: Path) -> threading.Lock:
+    with _build_locks_guard:
+        # abspath/normcase, not resolve(): on Windows resolve() can add a "\\?\" prefix for paths that
+        # don't exist yet, giving two threads different keys for the same file.
+        return _build_locks.setdefault(os.path.normcase(os.path.abspath(path)), threading.Lock())
+
+
+def _build_once(out: Path, make: Callable[[Path], None]) -> Path:
+    """Build a cache file exactly once even when several requests ask for it at the same time."""
+    if out.exists():
+        return out
+    with _build_lock(out):
+        if out.exists():  # another request finished it while we waited
+            return out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(out.stem + ".part" + out.suffix)
+        tmp.unlink(missing_ok=True)
+        make(tmp)
+        tmp.replace(out)
+    return out
+
+
 def ensure_working_wav(project_dir: Path, info: MediaInfo) -> Path:
     """A PCM WAV of the audio at source rate/channels. Reuses a PCM WAV source directly."""
     src = Path(info.path)
     if not info.has_video and info.audio_codec.startswith(_PCM_PREFIX) and src.suffix.lower() == ".wav":
         return src
-    out = Path(project_dir) / "cache" / "working.wav"
-    if out.exists():
-        return out
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(".part.wav")
-    _run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:a:0", "-vn",
-          "-c:a", "pcm_s24le", "-ar", str(info.sample_rate), "-ac", str(info.channels), str(tmp)])
-    tmp.replace(out)
-    return out
+    return _build_once(Path(project_dir) / "cache" / "working.wav", lambda tmp: _run(
+        ["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:a:0", "-vn",
+         "-c:a", "pcm_s24le", "-ar", str(info.sample_rate), "-ac", str(info.channels), str(tmp)]))
 
 
 def make_upload_audio(src: Path, out: Path) -> Path:
@@ -83,16 +106,10 @@ def ensure_preview(project_dir: Path, info: MediaInfo) -> Path | None:
     """Browser-playable video-only copy, only when the source codec can't play in the browser."""
     if not info.has_video or info.video_codec in BROWSER_VIDEO_CODECS:
         return None
-    out = Path(project_dir) / "cache" / "preview.mp4"
-    if out.exists():
-        return out
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(".part.mp4")
-    _run(["ffmpeg", "-v", "error", "-y", "-i", info.path, "-an", "-vf", "scale=-2:720",
-          "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
-          "-movflags", "+faststart", str(tmp)])
-    tmp.replace(out)
-    return out
+    return _build_once(Path(project_dir) / "cache" / "preview.mp4", lambda tmp: _run(
+        ["ffmpeg", "-v", "error", "-y", "-i", info.path, "-an", "-vf", "scale=-2:720",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
+         "-movflags", "+faststart", str(tmp)]))
 
 
 def peaks(wav: Path, start: int, end: int, buckets: int) -> list[tuple[float, float]]:
