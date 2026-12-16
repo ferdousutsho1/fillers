@@ -87,6 +87,96 @@ def keep_ranges(edits: EditState, total: int) -> list[Range]:
     return ranges
 
 
+# ---------- output plan: what playback and every export actually produce ----------
+
+MIN_XFADE_MS = 2
+DEFAULT_GAP_MS = 250  # used only if a gap/crossfade cut somehow has no length stored
+DEFAULT_XFADE_MS = 20
+
+
+@dataclass(frozen=True)
+class PlanSeg:
+    """A source range in the output. `muted` parts keep their time but make no sound (silence and gap
+    cuts). `fade_in`/`fade_out` are crossfade lengths N at a join: the outgoing side borrows N // 2 from
+    inside the cut after it, the incoming side N - N // 2 from inside the cut before it, so the output
+    length is the same as a plain cut's."""
+    start: int
+    end: int
+    muted: bool = False
+    fade_in: int = 0
+    fade_out: int = 0
+
+    @property
+    def length(self) -> int:
+        return self.end - self.start
+
+
+def _regions(edits: EditState, total: int) -> list[tuple[int, int, Cut | None]]:
+    """Merged cut regions with the cut whose style wins: non-plain beats plain, then the latest
+    style_rev, then the later cut."""
+    spans = sorted(((max(0, c.start), min(total, c.end), i, c) for i, c in enumerate(edits.cuts)),
+                   key=lambda t: (t[0], t[1]))
+    out: list[list] = []
+    for s, e, i, c in spans:
+        if e <= s:
+            continue
+        rank = (c.style != "plain", c.style_rev, i)
+        if out and s <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], e)
+            if rank > out[-1][3]:
+                out[-1][2], out[-1][3] = c, rank
+        else:
+            out.append([s, e, c, rank])
+    return [(s, e, c) for s, e, c, _ in out]
+
+
+def output_plan(edits: EditState, total: int, sr: int) -> list[PlanSeg]:
+    segs: list[dict] = []
+    joins: list[tuple[int, int, int]] = []  # (index of seg before the cut, requested N, cut length)
+    pos = 0
+    for a, b, c in _regions(edits, total):
+        if a > pos:
+            segs.append({"start": pos, "end": a, "muted": False})
+        style = c.style if c else "plain"
+        if style == "silence":
+            segs.append({"start": a, "end": b, "muted": True})
+        elif style == "gap":
+            n = round((c.style_ms if c.style_ms is not None else DEFAULT_GAP_MS) * sr / 1000)
+            n = min(max(0, n), b - a)
+            if n > 0:
+                segs.append({"start": a, "end": a + n, "muted": True})
+        elif style == "crossfade" and segs and not segs[-1]["muted"] and segs[-1]["end"] == a:
+            n = round((c.style_ms if c.style_ms is not None else DEFAULT_XFADE_MS) * sr / 1000)
+            joins.append((len(segs) - 1, n, b - a))
+        pos = b
+    if pos < total:
+        segs.append({"start": pos, "end": total, "muted": False})
+
+    fades_in = [0] * len(segs)
+    fades_out = [0] * len(segs)
+    min_n = MIN_XFADE_MS * sr / 1000
+    for k, n, cut_len in joins:
+        if k + 1 >= len(segs) or segs[k + 1]["muted"]:
+            continue  # nothing kept after the cut (end of file)
+        prev_len = segs[k]["end"] - segs[k]["start"]
+        next_len = segs[k + 1]["end"] - segs[k + 1]["start"]
+        n = min(n, cut_len, prev_len, next_len)
+        if n < min_n:
+            continue
+        fades_out[k] = n
+        fades_in[k + 1] = n
+    return [PlanSeg(s["start"], s["end"], s["muted"], fades_in[i], fades_out[i]) for i, s in enumerate(segs)]
+
+
+def unmuted_ranges(plan: list[PlanSeg]) -> list[Range]:
+    """What is heard: the plan's unmuted source ranges (equals keep_ranges when every cut is plain)."""
+    return [(s.start, s.end) for s in plan if not s.muted]
+
+
+def plan_length(plan: list[PlanSeg]) -> int:
+    return sum(s.length for s in plan)
+
+
 def apply_cut(edits: EditState, cut: Cut) -> EditState:
     return EditState(cuts=[*edits.cuts, cut])
 
