@@ -1,6 +1,7 @@
 import { api, ApiError, waitJob } from './api';
 import { nextTheme, resolveTheme, type ThemePref } from './theme';
-import type { AppConfig, EditView, FillerGroup, JobStatus, Project, Range } from './types';
+import { parseSegments, TimeMap, type Seg } from './timeline/map';
+import type { AppConfig, CutStyle, EditView, FillerGroup, JobStatus, Project, Range } from './types';
 
 export type Screen = 'start' | 'editor' | 'settings' | 'models';
 
@@ -20,6 +21,9 @@ class AppState {
 
   project = $state<Project | null>(null);
   keepRanges = $state<Range[]>([]);
+  /** The output plan (what playback and exports produce), and its edited <-> source time map. */
+  segments = $state<Seg[]>([]);
+  timeMap = $derived(new TimeMap(this.segments));
   canUndo = $state(false);
   canRedo = $state(false);
   mediaMissing = $state(false);
@@ -33,7 +37,7 @@ class AppState {
   theme = $derived(resolveTheme(this.themePref, this.systemDark));
   sampleRate = $derived(this.project?.media.sample_rate ?? 48000);
   totalSamples = $derived(this.project?.media.total_samples ?? 0);
-  editedSamples = $derived(this.keepRanges.reduce((a, [s, e]) => a + (e - s), 0));
+  editedSamples = $derived(this.timeMap.length);
 
   #toastId = 0;
 
@@ -121,6 +125,7 @@ class AppState {
   close() {
     this.project = null;
     this.keepRanges = [];
+    this.segments = [];
     this.fillers = {};
     this.screen = 'start';
   }
@@ -139,6 +144,7 @@ class AppState {
       p.transcript.speakers = v.speakers;
     }
     this.keepRanges = v.keep_ranges;
+    this.segments = parseSegments(v.segments);
     this.canUndo = v.can_undo;
     this.canRedo = v.can_redo;
     this.revision++;

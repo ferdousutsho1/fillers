@@ -23,9 +23,14 @@ export interface Cut {
   id: string;
   start: number;
   end: number;
-  origin: 'text' | 'filler' | 'trim';
+  origin: 'text' | 'filler' | 'trim' | 'range';
   word_ids: number[];
+  style: CutStyle;
+  style_ms: number | null;
+  style_rev: number;
 }
+
+export type CutStyle = 'plain' | 'silence' | 'gap' | 'crossfade';
 
 export interface MediaInfo {
   path: string;
@@ -53,7 +58,10 @@ export interface Project {
 
 export interface EditView {
   edits: { cuts: Cut[] };
+  /** What is heard (unmuted parts of the output plan). */
   keep_ranges: Range[];
+  /** The output plan: [start, end, muted 0|1, fadeIn, fadeOut] in source samples. */
+  segments: [number, number, number, number, number][];
   corrected: Record<string, string | null>;
   speakers: Record<string, string>;
   can_undo: boolean;

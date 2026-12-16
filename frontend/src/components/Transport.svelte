@@ -2,11 +2,10 @@
   import { app } from '../lib/app.svelte';
   import { timecode } from '../lib/format';
   import { player } from '../lib/playback/player.svelte';
-  import { editedPosition } from '../lib/playback/schedule';
   import Icon from './Icon.svelte';
 
   const sr = $derived(app.sampleRate);
-  const editedNow = $derived(editedPosition(app.keepRanges, player.sample) / sr);
+  const editedNow = $derived(app.timeMap.nearestEdited(player.sample) / sr);
   const editedTotal = $derived(app.editedSamples / sr);
   const removed = $derived((app.totalSamples - app.editedSamples) / sr);
 </script>
