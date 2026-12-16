@@ -45,6 +45,24 @@ def test_download_marks_complete(tmp_path, monkeypatch):
     assert registry.installed(tmp_path) == ["crisperwhisper"]
 
 
+def test_download_reports_growing_progress(tmp_path, monkeypatch):
+    import time
+    d = tmp_path / "models" / "crisperwhisper"
+
+    def slow_snapshot(repo_id, local_dir, **kw):
+        for i in range(3):
+            (d / f"part{i}.bin").write_bytes(b"x" * 1_000_000)
+            time.sleep(0.5)
+        return str(local_dir)
+
+    monkeypatch.setattr(registry, "_snapshot_download", lambda: slow_snapshot)
+    monkeypatch.setattr(registry, "POLL_SECONDS", 0.2)
+    seen = []
+    registry.download(tmp_path, "crisperwhisper", lambda f, m: seen.append(f))
+    mids = [f for f in seen if 0.05 < f < 1.0]
+    assert len(mids) >= 2 and mids == sorted(mids)
+
+
 def test_unknown_model_rejected(tmp_path):
     with pytest.raises(ValueError):
         registry.make_transcriber("faster-whisper", "nope", tmp_path)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+import threading
 from pathlib import Path
 from typing import Callable, Literal
 
@@ -11,6 +12,18 @@ from pydantic import BaseModel
 from ..jobs import UserError
 
 COMPLETE_MARKER = ".textcut-complete"
+POLL_SECONDS = 1.0
+
+
+def _dir_size(d: Path) -> int:
+    total = 0
+    for p in Path(d).rglob("*"):
+        try:
+            if p.is_file():
+                total += p.stat().st_size
+        except OSError:
+            pass
+    return total
 
 
 class ModelSpec(BaseModel):
@@ -70,10 +83,27 @@ def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], 
     d = model_dir(data_dir, model_id)
     d.mkdir(parents=True, exist_ok=True)
     on_progress(0.05, f"Downloading {s.name} (~{s.size_gb:g} GB)…")
-    try:
-        _snapshot_download()(repo_id=s.hf_repo, local_dir=str(d))
-    except Exception as e:
-        raise UserError(f"Download of {s.name} failed: {type(e).__name__}: {e}"[:400]) from None
+    result: dict = {}
+
+    def run():
+        try:
+            _snapshot_download()(repo_id=s.hf_repo, local_dir=str(d))
+        except Exception as e:  # reported below
+            result["error"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    expected = s.size_gb * 1e9
+    last = 0.05
+    while t.is_alive():
+        t.join(POLL_SECONDS)
+        done = _dir_size(d)
+        frac = min(0.97, max(last, 0.05 + 0.92 * done / expected))
+        last = frac
+        on_progress(frac, f"Downloading {s.name}… {done / 1e9:.1f} of ~{s.size_gb:g} GB")
+    if "error" in result:
+        e = result["error"]
+        raise UserError(f"Download of {s.name} failed: {type(e).__name__}: {e}"[:400])
     (d / COMPLETE_MARKER).write_text("ok")
     on_progress(1.0, f"{s.name} ready")
 
