@@ -57,8 +57,11 @@ listening on the timeline, and soften just that join, without leaving the app.
 
     The style can be chosen in the Fillers panel when removing fillers, and changed for any single cut by
     clicking its marker on the timeline.
-12. **Filler removal keeps the pause after the filler.** Removing a filler (from the Fillers panel, including
-    Remove all and repeated words) cuts only the filler itself.
+12. **Filler removal no longer swallows the pause after the filler.** Today, removing a filler also removes
+    any pause that followed it, up to the next word, so a long pause after an "um" disappears with it.
+    Removing a filler (from the Fillers panel, including Remove all and repeated words) now hard-cuts only the
+    filler itself; the pause that followed stays as it was. Nothing is left in the filler's place unless the
+    user picks a style for that cut. The default is always a hard (plain) cut.
 
 ## Non-goals
 
