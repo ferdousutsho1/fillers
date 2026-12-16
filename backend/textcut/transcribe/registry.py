@@ -126,11 +126,16 @@ def _byte_tracker() -> tuple[type, list]:
 
 
 def _bytes_written(bars: list) -> tuple[float, float] | None:
-    """(bytes written, total bytes) from the reconstruction bar, or None before it exists."""
+    """(bytes done, total bytes), or None before the library has made its byte bars.
+
+    Done is the furthest of bytes received and bytes written: Xet writes to disk in large late
+    bursts, so received bytes lead for most of the download. The total comes from the
+    reconstruction bar (the real file sizes); the transfer bar's total is only an estimate.
+    """
     if not bars:
         return None
-    bar = next((b for b in bars if str(b.desc).startswith("Reconstruct")), bars[0])
-    return float(bar.n or 0), float(bar.total or 0)
+    sizes = next((b for b in bars if str(b.desc).startswith("Reconstruct")), bars[0])
+    return float(max(b.n or 0 for b in bars)), float(sizes.total or 0)
 
 
 def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], None]) -> None:
@@ -160,6 +165,7 @@ def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], 
             done, total = written
             if total < 0.5 * expected:  # totals arrive file by file; don't trust a partial one
                 total = expected
+        done = min(done, total)
         frac = min(0.97, max(last, 0.05 + 0.92 * done / total))
         last = frac
         on_progress(frac, f"Downloading {s.name}… {done / 1e9:.1f} of {total / 1e9:.1f} GB")

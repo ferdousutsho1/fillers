@@ -117,6 +117,29 @@ def test_download_progress_comes_from_library_bytes(tmp_path, monkeypatch):
     assert mids == sorted(mids) and mids[-1] > 0.6
 
 
+def test_download_progress_follows_received_bytes(tmp_path, monkeypatch):
+    """Xet flushes to disk in big late bursts; bytes received show the real progress meanwhile."""
+    import time
+
+    def snapshot(repo_id, local_dir, tqdm_class=None, **kw):
+        transfer = tqdm_class(total=0, initial=0, unit="B", unit_scale=True, desc="Downloading bytes")
+        written = tqdm_class(total=0, initial=0, unit="B", unit_scale=True, desc="Reconstructing (incomplete total...)")
+        written.total = 1_500_000_000
+        for _ in range(2):
+            transfer.total = transfer.n + 600_000_000
+            transfer.update(500_000_000)  # arrives over the network, nothing written yet
+            time.sleep(0.4)
+        written.update(1_500_000_000)
+        return str(local_dir)
+
+    monkeypatch.setattr(registry, "_snapshot_download", lambda: snapshot)
+    monkeypatch.setattr(registry, "POLL_SECONDS", 0.1)
+    seen = []
+    registry.download(tmp_path, "crisperwhisper-medium", lambda f, m: seen.append(m))
+    assert any("0.5 of 1.5 GB" in m for m in seen)
+    assert any("1.0 of 1.5 GB" in m for m in seen)
+
+
 def test_running_download_is_listed_and_reused(tmp_path, monkeypatch):
     import threading
     release = threading.Event()
