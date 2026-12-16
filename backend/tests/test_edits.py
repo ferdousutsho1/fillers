@@ -41,6 +41,14 @@ def test_cut_never_starts_before_previous_word_ends():
     assert c.start == round(0.5 * SR)
 
 
+def test_cut_ignores_overlapping_event_before_word():
+    ws = [Word(id=0, text="(music)", start=0.0, end=30.0, kind="event"),
+          Word(id=1, text="hello", start=1.0, end=1.4), Word(id=2, text="there", start=1.5, end=1.9)]
+    c = edits.cut_for_words(ws, 1, 1, SR, total=40 * SR, padding_ms=30, origin="text")
+    assert c.start == round(1.0 * SR)
+    assert c.end == round((1.5 - 0.03) * SR)
+
+
 def test_cut_last_word_runs_to_end():
     c = edits.cut_for_words(words3(), 2, 2, SR, total=3 * SR, padding_ms=30, origin="text")
     assert c.end == 3 * SR

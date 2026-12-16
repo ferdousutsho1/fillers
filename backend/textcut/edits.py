@@ -26,8 +26,12 @@ def cut_for_words(words: list[Word], first: int, last: int, sr: int, total: int,
         first, last = last, first
     pad = round(padding_ms * sr / 1000)
     start = round(words[first].start * sr)
-    if first > 0:
-        start = max(start, round(words[first - 1].end * sr))
+    # Never start before the previous *spoken* word ends. Audio events (music, laughter) may overlap
+    # speech, so they don't constrain where a word's cut begins.
+    for i in range(first - 1, -1, -1):
+        if words[i].kind == "word":
+            start = max(start, round(words[i].end * sr))
+            break
     if last + 1 < len(words):
         end = round(words[last + 1].start * sr) - pad
     else:
