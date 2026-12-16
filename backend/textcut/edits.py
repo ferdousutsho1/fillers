@@ -25,13 +25,7 @@ def cut_for_words(words: list[Word], first: int, last: int, sr: int, total: int,
     if first > last:
         first, last = last, first
     pad = round(padding_ms * sr / 1000)
-    start = round(words[first].start * sr)
-    # Never start before the previous *spoken* word ends. Audio events (music, laughter) may overlap
-    # speech, so they don't constrain where a word's cut begins.
-    for i in range(first - 1, -1, -1):
-        if words[i].kind == "word":
-            start = max(start, round(words[i].end * sr))
-            break
+    start = _cut_start(words, first, sr)
     if last + 1 < len(words):
         end = round(words[last + 1].start * sr) - pad
     else:
@@ -42,6 +36,27 @@ def cut_for_words(words: list[Word], first: int, last: int, sr: int, total: int,
     if end < start:
         end = start
     return Cut(id=new_cut_id(), start=start, end=end, origin=origin,
+               word_ids=[w.id for w in words[first:last + 1]])
+
+
+def _cut_start(words: list[Word], first: int, sr: int) -> int:
+    """A cut starts at its first word, but never before the previous *spoken* word ends. Audio events
+    (music, laughter) may overlap speech, so they don't constrain where a word's cut begins."""
+    start = round(words[first].start * sr)
+    for i in range(first - 1, -1, -1):
+        if words[i].kind == "word":
+            start = max(start, round(words[i].end * sr))
+            break
+    return start
+
+
+def cut_for_filler(words: list[Word], first: int, last: int, sr: int, total: int) -> Cut:
+    """Cut removing only the filler words[first..last]; the pause after them stays."""
+    if first > last:
+        first, last = last, first
+    start = max(0, _cut_start(words, first, sr))
+    end = min(total, max(start, round(words[last].end * sr)))
+    return Cut(id=new_cut_id(), start=start, end=end, origin="filler",
                word_ids=[w.id for w in words[first:last + 1]])
 
 

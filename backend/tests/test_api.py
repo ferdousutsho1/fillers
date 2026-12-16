@@ -189,3 +189,19 @@ def test_changes_require_textcut_header(env):
 def test_binds_localhost_only():
     from textcut import main
     assert main.HOST == "127.0.0.1"
+
+
+def test_remove_fillers_keeps_pause_after(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    sr = app.state.textcut.store.load(pid).media.sample_rate
+    v = client.post(f"/api/projects/{pid}/fillers/remove", json={"categories": ["um"]}).json()
+    assert [(c["start"], c["end"]) for c in v["edits"]["cuts"]] == [(round(0.7 * sr), round(0.9 * sr))]
+
+
+def test_single_filler_cut_keeps_pause_after(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    sr = app.state.textcut.store.load(pid).media.sample_rate
+    v = client.post(f"/api/projects/{pid}/cut", json={"first_word": 3, "last_word": 3, "origin": "filler"}).json()
+    assert [(c["start"], c["end"]) for c in v["edits"]["cuts"]] == [(round(1.9 * sr), round(2.1 * sr))]

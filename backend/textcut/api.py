@@ -264,8 +264,12 @@ def create_app(config_path: Path | None = None) -> FastAPI:
             words = p.transcript.words
             if not (0 <= body.first_word < len(words) and 0 <= body.last_word < len(words)):
                 raise HTTPException(400, "Word out of range")
-            c = E.cut_for_words(words, body.first_word, body.last_word, p.media.sample_rate,
-                                p.media.total_samples, S.cfg.padding_ms, body.origin)
+            if body.origin == "filler":
+                c = E.cut_for_filler(words, body.first_word, body.last_word, p.media.sample_rate,
+                                     p.media.total_samples)
+            else:
+                c = E.cut_for_words(words, body.first_word, body.last_word, p.media.sample_rate,
+                                    p.media.total_samples, S.cfg.padding_ms, body.origin)
             return p.model_copy(update={"edits": E.apply_cut(p.edits, c)})
         S.transcribed(pid)
         return S.view(S.mutate(pid, fn))
@@ -326,9 +330,8 @@ def create_app(config_path: Path | None = None) -> FastAPI:
             st = p.edits
             for key in body.categories:
                 for m in live.get(key, {}).get("matches", []):
-                    st = E.apply_cut(st, E.cut_for_words(p.transcript.words, m["first"], m["last"],
-                                                         p.media.sample_rate, p.media.total_samples,
-                                                         S.cfg.padding_ms, "filler"))
+                    st = E.apply_cut(st, E.cut_for_filler(p.transcript.words, m["first"], m["last"],
+                                                          p.media.sample_rate, p.media.total_samples))
             return p.model_copy(update={"edits": st})
         S.transcribed(pid)
         return S.view(S.mutate(pid, fn))

@@ -141,3 +141,26 @@ def test_old_cut_json_loads_as_plain():
 
 def test_range_origin_allowed():
     assert Cut(id="a", start=0, end=1, origin="range").origin == "range"
+
+
+def _fw():
+    return [Word(id=0, text="So", start=0.1, end=0.4), Word(id=1, text="um", start=0.7, end=0.9),
+            Word(id=2, text="hello", start=2.5, end=2.9)]
+
+
+def test_filler_cut_ends_at_filler_end():
+    c = edits.cut_for_filler(_fw(), 1, 1, 1000, 4000)
+    assert (c.start, c.end) == (700, 900)
+    assert c.origin == "filler" and c.word_ids == [1] and c.style == "plain"
+
+
+def test_filler_glued_to_previous_word_starts_at_its_end():
+    ws = _fw()
+    ws[0] = Word(id=0, text="So", start=0.1, end=0.75)
+    c = edits.cut_for_filler(ws, 1, 1, 1000, 4000)
+    assert (c.start, c.end) == (750, 900)
+
+
+def test_text_cut_still_removes_following_gap():
+    c = edits.cut_for_words(_fw(), 1, 1, 1000, 4000, padding_ms=30, origin="text")
+    assert c.end == 2500 - 30
