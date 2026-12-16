@@ -112,6 +112,44 @@ def ensure_preview(project_dir: Path, info: MediaInfo) -> Path | None:
          "-movflags", "+faststart", str(tmp)]))
 
 
+def edited_peaks(wav: Path, plan, out_start: int, out_end: int, buckets: int) -> list[tuple[float, float]]:
+    """Min/max per bucket over output time [out_start, out_end) of an output plan (edits.PlanSeg list).
+    Cut audio is skipped; muted parts stay (0, 0)."""
+    buckets = max(1, int(buckets))
+    out_end = max(out_start, out_end)
+    edges = np.linspace(out_start, out_end, buckets + 1).astype(np.int64)
+    lo = np.full(buckets, np.inf)
+    hi = np.full(buckets, -np.inf)
+    block = 1 << 20
+    with sf.SoundFile(str(wav)) as f:
+        out_pos = 0
+        for seg in plan:
+            seg_out_start, seg_out_end = out_pos, out_pos + (seg.end - seg.start)
+            out_pos = seg_out_end
+            if seg.muted or seg_out_end <= out_start or seg_out_start >= out_end:
+                continue
+            a = max(out_start, seg_out_start)
+            b = min(out_end, seg_out_end, seg_out_start + max(0, f.frames - seg.start))
+            if b <= a:
+                continue
+            src = seg.start + (a - seg_out_start)
+            f.seek(src)
+            pos = a
+            while pos < b:
+                m = min(block, b - pos)
+                data = f.read(m, dtype="float32", always_2d=True).mean(axis=1)
+                if len(data) == 0:
+                    break
+                idx = np.clip(np.searchsorted(edges, np.arange(pos, pos + len(data)), side="right") - 1,
+                              0, buckets - 1)
+                np.minimum.at(lo, idx, data)
+                np.maximum.at(hi, idx, data)
+                pos += len(data)
+    lo[np.isinf(lo)] = 0.0
+    hi[np.isinf(hi)] = 0.0
+    return [(float(x), float(y)) for x, y in zip(lo, hi)]
+
+
 def peaks(wav: Path, start: int, end: int, buckets: int) -> list[tuple[float, float]]:
     """Min/max of the mono mix per bucket over [start, end)."""
     buckets = max(1, int(buckets))

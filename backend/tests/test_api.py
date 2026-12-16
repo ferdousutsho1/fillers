@@ -205,3 +205,75 @@ def test_single_filler_cut_keeps_pause_after(env, tone_wav):
     sr = app.state.textcut.store.load(pid).media.sample_rate
     v = client.post(f"/api/projects/{pid}/cut", json={"first_word": 3, "last_word": 3, "origin": "filler"}).json()
     assert [(c["start"], c["end"]) for c in v["edits"]["cuts"]] == [(round(1.9 * sr), round(2.1 * sr))]
+
+
+def _sr(app, pid):
+    return app.state.textcut.store.load(pid).media.sample_rate
+
+
+def test_view_has_segments_and_unmuted_keep_ranges(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    sr = _sr(app, pid)
+    v = client.post(f"/api/projects/{pid}/fillers/remove", json={"categories": ["um"], "style": "silence"}).json()
+    a, b = round(0.7 * sr), round(0.9 * sr)
+    assert [a, b, 1, 0, 0] in v["segments"]
+    assert all(not (s < b and e > a) for s, e in v["keep_ranges"])
+    assert sum(s[1] - s[0] for s in v["segments"]) == 3 * sr
+
+
+def test_cut_style_sets_region_and_undoes(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    sr = _sr(app, pid)
+    v = client.post(f"/api/projects/{pid}/cut", json={"first_word": 2, "last_word": 2}).json()
+    c = v["edits"]["cuts"][0]
+    v = client.post(f"/api/projects/{pid}/cut-style",
+                    json={"start": c["start"], "end": c["end"], "style": "crossfade", "ms": 30}).json()
+    assert v["edits"]["cuts"][0]["style"] == "crossfade" and v["edits"]["cuts"][0]["style_ms"] == 30
+    assert [s[4] for s in v["segments"]][0] == round(0.03 * sr)
+    v = client.post(f"/api/projects/{pid}/undo").json()
+    assert v["edits"]["cuts"][0]["style"] == "plain"
+
+
+def test_cut_style_uses_config_default_length(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    c = client.post(f"/api/projects/{pid}/cut", json={"first_word": 2, "last_word": 2}).json()["edits"]["cuts"][0]
+    v = client.post(f"/api/projects/{pid}/cut-style",
+                    json={"start": c["start"], "end": c["end"], "style": "gap"}).json()
+    assert v["edits"]["cuts"][0]["style_ms"] == 250
+
+
+def test_cut_style_without_cut_is_400(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    r = client.post(f"/api/projects/{pid}/cut-style", json={"start": 0, "end": 10, "style": "silence"})
+    assert r.status_code == 400
+
+
+def test_cut_range_cuts_exact_samples(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    sr = _sr(app, pid)
+    a, b = round(0.65 * sr), round(1.0 * sr)  # covers "um" (0.7-0.9) fully, nothing else
+    v = client.post(f"/api/projects/{pid}/cut-range", json={"start": a, "end": b}).json()
+    c = v["edits"]["cuts"][0]
+    assert (c["start"], c["end"], c["origin"], c["word_ids"]) == (a, b, "range", [1])
+    assert client.post(f"/api/projects/{pid}/cut-range", json={"start": 5, "end": 5}).status_code == 400
+
+
+def test_remove_fillers_with_style(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    v = client.post(f"/api/projects/{pid}/fillers/remove",
+                    json={"categories": ["um", "uh"], "style": "crossfade", "ms": 15}).json()
+    assert {(c["style"], c["style_ms"]) for c in v["edits"]["cuts"]} == {("crossfade", 15)}
+    assert all(c["style_rev"] > 0 for c in v["edits"]["cuts"])
+
+
+def test_peaks_edited_endpoint(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    r = client.get(f"/api/projects/{pid}/peaks-edited", params={"out_start": 0, "out_end": 48000, "buckets": 10})
+    assert r.status_code == 200 and len(r.json()) == 10

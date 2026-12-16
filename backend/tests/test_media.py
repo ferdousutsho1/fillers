@@ -94,3 +94,27 @@ def test_upload_audio_is_small_mono(tone_wav, tmp_path):
 
 def test_preview_not_needed_for_h264(video_mp4, tmp_path):
     assert media.ensure_preview(tmp_path, media.probe(video_mp4)) is None
+
+
+def test_edited_peaks_matches_source_when_nothing_cut(tone_wav):
+    from textcut.edits import PlanSeg
+    plan = [PlanSeg(0, 3 * 48000)]
+    assert media.edited_peaks(tone_wav, plan, 1000, 41000, 20) == media.peaks(tone_wav, 1000, 41000, 20)
+
+
+def test_edited_peaks_muted_span_is_zero(tone_wav):
+    from textcut.edits import PlanSeg
+    plan = [PlanSeg(0, 24000), PlanSeg(24000, 48000, muted=True), PlanSeg(48000, 144000)]
+    pk = media.edited_peaks(tone_wav, plan, 24000, 48000, 8)
+    assert pk == [(0.0, 0.0)] * 8
+    loud = media.edited_peaks(tone_wav, plan, 0, 24000, 4)
+    assert all(hi > 0.05 for _, hi in loud)
+
+
+def test_edited_peaks_skip_cut_audio(tone_wav):
+    from textcut.edits import PlanSeg
+    # output = [0, 1000) then [100000, 101000): bucket 1 must come from the second source range
+    plan = [PlanSeg(0, 1000), PlanSeg(100000, 101000)]
+    pk = media.edited_peaks(tone_wav, plan, 0, 2000, 2)
+    assert pk[0] == media.peaks(tone_wav, 0, 1000, 1)[0]
+    assert pk[1] == media.peaks(tone_wav, 100000, 101000, 1)[0]

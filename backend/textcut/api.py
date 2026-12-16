@@ -20,7 +20,7 @@ from .export.wav import render_wav
 from .fillers import find_fillers
 from .history import History, ProjectState
 from .jobs import JobManager
-from .models import Project
+from .models import Cut, Project
 from .project_store import ProjectStore
 from .transcription import run_transcription
 
@@ -63,7 +63,9 @@ class State:
     def view(self, p: Project) -> dict:
         h = self.history(p.id)
         st = ProjectState.of(p)
-        return {"edits": p.edits.model_dump(), "keep_ranges": E.keep_ranges(p.edits, p.media.total_samples),
+        plan = E.output_plan(p.edits, p.media.total_samples, p.media.sample_rate)
+        return {"edits": p.edits.model_dump(), "keep_ranges": E.unmuted_ranges(plan),
+                "segments": [[g.start, g.end, int(g.muted), g.fade_in, g.fade_out] for g in plan],
                 "corrected": {str(k): v for k, v in st.corrected.items()}, "speakers": st.speakers,
                 "can_undo": h.can_undo, "can_redo": h.can_redo}
 
@@ -107,10 +109,22 @@ class TranscribeReq(BaseModel):
     model: str | None = None
 
 
+CutStyle = Literal["plain", "silence", "gap", "crossfade"]
+
+
 class CutReq(BaseModel):
     first_word: int
     last_word: int
     origin: Literal["text", "filler"] = "text"
+    style: CutStyle = "plain"
+    ms: int | None = None
+
+
+class CutStyleReq(BaseModel):
+    start: int
+    end: int
+    style: CutStyle
+    ms: int | None = None
 
 
 class RangeReq(BaseModel):
@@ -126,6 +140,8 @@ class TrimReq(BaseModel):
 
 class FillerRemoveReq(BaseModel):
     categories: list[str]
+    style: CutStyle = "plain"
+    ms: int | None = None
 
 
 class CorrectReq(BaseModel):
@@ -258,6 +274,19 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         return {"ok": True}
 
     # ---------- edits ----------
+    def style_fields(edits, style: str, ms: int | None) -> dict:
+        """Cut fields for a chosen style; gap/crossfade lengths default to the config's."""
+        if style == "plain":
+            return {"style": "plain", "style_ms": None}
+        if style in ("gap", "crossfade") and ms is None:
+            ms = S.cfg.gap_ms if style == "gap" else S.cfg.crossfade_ms
+        if style == "crossfade":
+            ms = max(5, min(100, ms))
+        if style == "gap":
+            ms = max(1, ms)
+        rev = max((c.style_rev for c in edits.cuts), default=0) + 1
+        return {"style": style, "style_ms": ms if style in ("gap", "crossfade") else None, "style_rev": rev}
+
     @app.post("/api/projects/{pid}/cut")
     def cut(pid: str, body: CutReq):
         def fn(p: Project) -> Project:
@@ -270,8 +299,36 @@ def create_app(config_path: Path | None = None) -> FastAPI:
             else:
                 c = E.cut_for_words(words, body.first_word, body.last_word, p.media.sample_rate,
                                     p.media.total_samples, S.cfg.padding_ms, body.origin)
+            c = c.model_copy(update=style_fields(p.edits, body.style, body.ms))
             return p.model_copy(update={"edits": E.apply_cut(p.edits, c)})
         S.transcribed(pid)
+        return S.view(S.mutate(pid, fn))
+
+    @app.post("/api/projects/{pid}/cut-style")
+    def cut_style(pid: str, body: CutStyleReq):
+        """Set the style of every cut overlapping [start, end) (one merged join), as one undo step."""
+        def fn(p: Project) -> Project:
+            hit = [c for c in p.edits.cuts if c.start < max(body.end, body.start + 1) and c.end > body.start]
+            if not hit:
+                raise HTTPException(400, "There's no cut there.")
+            upd = style_fields(p.edits, body.style, body.ms)
+            ids = {c.id for c in hit}
+            cuts = [c.model_copy(update=upd) if c.id in ids else c for c in p.edits.cuts]
+            return p.model_copy(update={"edits": p.edits.model_copy(update={"cuts": cuts})})
+        return S.view(S.mutate(pid, fn))
+
+    @app.post("/api/projects/{pid}/cut-range")
+    def cut_range(pid: str, body: RangeReq):
+        """Cut an exact sample range (selected on the waveform)."""
+        def fn(p: Project) -> Project:
+            total, sr = p.media.total_samples, p.media.sample_rate
+            s, e = sorted((max(0, min(body.start, total)), max(0, min(body.end, total))))
+            if e <= s:
+                raise HTTPException(400, "Select a range to cut.")
+            words = p.transcript.words if p.transcript else []
+            ids = [w.id for w in words if round(w.start * sr) >= s and round(w.end * sr) <= e]
+            c = Cut(id=E.new_cut_id(), start=s, end=e, origin="range", word_ids=ids)
+            return p.model_copy(update={"edits": E.apply_cut(p.edits, c)})
         return S.view(S.mutate(pid, fn))
 
     @app.post("/api/projects/{pid}/restore")
@@ -308,7 +365,8 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     def live_fillers(p: Project) -> dict:
         words = p.transcript.words
         sr = p.media.sample_rate
-        tm = E.TimeMapper(E.keep_ranges(p.edits, p.media.total_samples))
+        # A silenced filler isn't heard any more, so it no longer counts as a live match.
+        tm = E.TimeMapper(E.unmuted_ranges(E.output_plan(p.edits, p.media.total_samples, sr)))
         found = find_fillers(words, S.cfg.filler_categories)
         out = {}
         for key, cat in S.cfg.filler_categories.items():
@@ -328,10 +386,12 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         def fn(p: Project) -> Project:
             live = live_fillers(p)
             st = p.edits
+            upd = style_fields(p.edits, body.style, body.ms)
             for key in body.categories:
                 for m in live.get(key, {}).get("matches", []):
-                    st = E.apply_cut(st, E.cut_for_filler(p.transcript.words, m["first"], m["last"],
-                                                          p.media.sample_rate, p.media.total_samples))
+                    c = E.cut_for_filler(p.transcript.words, m["first"], m["last"],
+                                         p.media.sample_rate, p.media.total_samples)
+                    st = E.apply_cut(st, c.model_copy(update=upd))
             return p.model_copy(update={"edits": st})
         S.transcribed(pid)
         return S.view(S.mutate(pid, fn))
@@ -383,6 +443,12 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     def peaks(pid: str, start: int, end: int, buckets: int):
         p = S.load(pid)
         return media.peaks(S.working_wav(p), start, end, min(max(buckets, 1), 8192))
+
+    @app.get("/api/projects/{pid}/peaks-edited")
+    def peaks_edited(pid: str, out_start: int, out_end: int, buckets: int):
+        p = S.load(pid)
+        plan = E.output_plan(p.edits, p.media.total_samples, p.media.sample_rate)
+        return media.edited_peaks(S.working_wav(p), plan, out_start, out_end, min(max(buckets, 1), 8192))
 
     @app.get("/api/projects/{pid}/media")
     def video(pid: str):
