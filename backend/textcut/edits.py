@@ -55,7 +55,8 @@ def cut_for_filler(words: list[Word], first: int, last: int, sr: int, total: int
     if first > last:
         first, last = last, first
     start = max(0, _cut_start(words, first, sr))
-    end = min(total, max(start, round(words[last].end * sr)))
+    # At least one sample, so a filler the model gave no duration still counts as removed.
+    end = min(total, max(start + 1, round(words[last].end * sr)))
     return Cut(id=new_cut_id(), start=start, end=end, origin="filler",
                word_ids=[w.id for w in words[first:last + 1]])
 

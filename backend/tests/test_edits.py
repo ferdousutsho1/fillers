@@ -164,3 +164,13 @@ def test_filler_glued_to_previous_word_starts_at_its_end():
 def test_text_cut_still_removes_following_gap():
     c = edits.cut_for_words(_fw(), 1, 1, 1000, 4000, padding_ms=30, origin="text")
     assert c.end == 2500 - 30
+
+
+def test_zero_length_filler_is_still_cut():
+    # Models sometimes give a filler no duration ("uh" 0.9-0.9). It must still count as removed.
+    ws = [Word(id=0, text="So", start=0.1, end=0.4), Word(id=1, text="uh", start=0.9, end=0.9),
+          Word(id=2, text="hello", start=0.9, end=1.3)]
+    c = edits.cut_for_filler(ws, 1, 1, 1000, 4000)
+    assert (c.start, c.end) == (900, 901)
+    st = EditState(cuts=[c])
+    assert edits.TimeMapper(edits.keep_ranges(st, 4000)).clip(900, 901) is None
