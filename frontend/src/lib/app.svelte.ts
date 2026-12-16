@@ -1,6 +1,6 @@
 import { api, ApiError, waitJob } from './api';
 import { nextTheme, resolveTheme, type ThemePref } from './theme';
-import type { AppConfig, EditView, FillerGroup, JobStatus, Project, ProjectResponse, Range } from './types';
+import type { AppConfig, EditView, FillerGroup, JobStatus, Project, Range } from './types';
 
 export type Screen = 'start' | 'editor' | 'settings' | 'models';
 
@@ -105,50 +105,17 @@ class AppState {
   async create(path: string) {
     this.busy = true;
     try {
-      this.openNew(await api.createProject(path));
+      const r = await api.createProject(path);
+      this.project = r.project;
+      this.mediaMissing = false;
+      this.applyView(r.view);
+      this.fillers = {};
+      this.screen = 'editor';
     } catch (e) {
       this.error(e);
     } finally {
       this.busy = false;
     }
-  }
-
-  /** What the start screen shows while a dropped file is being found or copied. */
-  dropStatus = $state('');
-
-  /** Open a file dropped from Explorer: use the original if it can be found, else offer to copy it in. */
-  async createFromDrop(f: File) {
-    this.busy = true;
-    try {
-      this.dropStatus = `Finding “${f.name}” on this PC…`;
-      const { path } = await api.locate(f);
-      if (path) {
-        this.dropStatus = `Opening “${f.name}”…`;
-        this.openNew(await api.createProject(path));
-        return;
-      }
-      const gb = f.size / 1e9;
-      const size = gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(f.size / 1e6))} MB`;
-      const ok = confirm(
-        `Couldn't find “${f.name}” on this PC's drives.\n\n` +
-        `Copy it into Fillers instead (${size})? Exports will then be saved in Fillers' own folder, ` +
-        `not next to the original. Or cancel and use “Open audio or video”.`);
-      if (!ok) return;
-      this.openNew(await api.importFile(f, (p) => (this.dropStatus = `Copying “${f.name}”… ${Math.round(p * 100)}%`)));
-    } catch (e) {
-      this.error(e);
-    } finally {
-      this.busy = false;
-      this.dropStatus = '';
-    }
-  }
-
-  private openNew(r: ProjectResponse) {
-    this.project = r.project;
-    this.mediaMissing = false;
-    this.applyView(r.view);
-    this.fillers = {};
-    this.screen = 'editor';
   }
 
   close() {

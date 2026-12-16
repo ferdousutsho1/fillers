@@ -36,33 +36,6 @@
     } catch (e) { app.error(e); }
   }
 
-  // Drag and drop: dragenter/leave fire for every child, so count them to know when the file has really left.
-  let dragDepth = $state(0);
-  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-
-  function dragEnter(e: DragEvent) {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    dragDepth++;
-  }
-  function dragOver(e: DragEvent) {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    e.dataTransfer!.dropEffect = app.busy ? 'none' : 'copy';
-  }
-  function dragLeave(e: DragEvent) {
-    if (hasFiles(e)) dragDepth = Math.max(0, dragDepth - 1);
-  }
-  async function drop(e: DragEvent) {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    dragDepth = 0;
-    const files = [...(e.dataTransfer?.files ?? [])];
-    if (!files.length || app.busy) return;
-    if (files.length > 1) app.toast(`One file per project, so opening “${files[0].name}”.`);
-    await app.createFromDrop(files[0]);
-  }
-
   async function remove(p: ProjectSummary) {
     if (!confirm(`Remove "${p.name}" from Fillers?\nYour media file is not touched.`)) return;
     await api.deleteProject(p.id).catch((e) => app.error(e));
@@ -70,20 +43,7 @@
   }
 </script>
 
-<div class="start" role="region" aria-label="Start" ondragenter={dragEnter} ondragover={dragOver} ondragleave={dragLeave} ondrop={drop}>
-  {#if dragDepth > 0 || app.dropStatus}
-    <div class="drop" aria-live="polite">
-      <div class="drop-card">
-        {#if app.dropStatus}
-          <p class="drop-title">{app.dropStatus}</p>
-        {:else}
-          <Icon name="plus" size={22} />
-          <p class="drop-title">Drop to open</p>
-          <p class="drop-sub">Audio or video. Fillers works on the original file.</p>
-        {/if}
-      </div>
-    </div>
-  {/if}
+<div class="start">
   <header>
     <div class="mark" role="img" aria-label="Fillers"><span class="f" aria-hidden="true">F</span><span aria-hidden="true">Fillers</span></div>
     <div class="tools">
@@ -106,7 +66,6 @@
         <form onsubmit={openPath}>
           <input class="field mono" placeholder="…or paste a file path and press Enter" bind:value={pathInput} />
         </form>
-        <p class="hint">You can also drag a file from Explorer and drop it anywhere here.</p>
       </div>
     </section>
 
@@ -142,21 +101,7 @@
 </div>
 
 <style>
-  .start { position: relative; height: 100%; display: flex; flex-direction: column; overflow: auto; }
-  .hint { margin: 0; font-size: 12px; color: var(--muted); }
-  .drop {
-    position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
-    background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(3px);
-    pointer-events: none; animation: dropin 140ms var(--ease) both;
-  }
-  .drop-card {
-    width: min(560px, 100%); padding: 44px 32px; border: 2px dashed var(--accent); border-radius: var(--r-lg);
-    display: grid; justify-items: center; gap: 8px; text-align: center; color: var(--accent);
-    background: var(--bg);
-  }
-  .drop-title { margin: 0; font: 400 26px var(--font-read); color: var(--text); }
-  .drop-sub { margin: 0; font-size: 13px; color: var(--muted); }
-  @keyframes dropin { from { opacity: 0; } }
+  .start { height: 100%; display: flex; flex-direction: column; overflow: auto; }
   header {
     display: flex; justify-content: space-between; align-items: center;
     padding: 14px 28px; border-bottom: 1px solid var(--line);
