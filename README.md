@@ -23,6 +23,7 @@ libraries), restart Fillers, then download a model on the **Models** page.
 ## Editing
 
 - **Select words → Delete** cuts them (select deleted words → Delete restores). **Ctrl+Z / Ctrl+Shift+Z** undo/redo.
+- **Open a file** with the button, by pasting its path, or by dragging it from Explorer onto the start screen. A dropped file is found on your drives by name, size and date and opened in place; if it can't be found, Fillers offers to copy it into its own folder.
 - **Fillers** panel: um / uh / hm / mm ticked by default; tick others, step through with ▲▼, Remove or Remove all.
 - **Double-click a word** to fix its text (subtitles only, audio untouched); Fillers offers to replace the
   other occurrences. **Ctrl+H**: find & replace.

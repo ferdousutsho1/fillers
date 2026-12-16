@@ -22,6 +22,24 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** Copy a file into the app (fallback for drops it can't find). XHR, because fetch can't report upload progress. */
+function upload(f: File, onProgress: (fraction: number) => void): Promise<ProjectResponse> {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `/api/import?name=${encodeURIComponent(f.name)}`);
+    x.setRequestHeader('X-TextCut', '1');
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    x.onload = () => {
+      let j: { detail?: string } | ProjectResponse | null = null;
+      try { j = JSON.parse(x.responseText); } catch { /* not json */ }
+      if (x.status >= 200 && x.status < 300 && j) resolve(j as ProjectResponse);
+      else reject(new ApiError((j as { detail?: string })?.detail ?? `${x.status} ${x.statusText}`));
+    };
+    x.onerror = () => reject(new ApiError('Copying the file failed.'));
+    x.send(f);
+  });
+}
+
 const P = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
 
 export const api = {
@@ -31,6 +49,10 @@ export const api = {
 
   projects: () => req<ProjectSummary[]>('GET', '/api/projects'),
   createProject: (media_path: string) => req<ProjectResponse>('POST', '/api/projects', { media_path }),
+  /** Find a dropped file on this PC (browsers hide its path) by name, size and modified time. */
+  locate: (f: File) =>
+    req<{ path: string | null }>('POST', '/api/locate', { name: f.name, size: f.size, modified_ms: f.lastModified }),
+  importFile: (f: File, onProgress: (fraction: number) => void) => upload(f, onProgress),
   project: (id: string) => req<ProjectResponse>('GET', P(id)),
   deleteProject: (id: string) => req<{ ok: boolean }>('DELETE', P(id)),
   relink: (id: string, media_path: string) => req<ProjectResponse>('POST', `${P(id)}/relink`, { media_path }),

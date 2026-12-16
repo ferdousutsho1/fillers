@@ -8,7 +8,14 @@
   import Toasts from './components/Toasts.svelte';
 
   onMount(() => app.init());
+
+  // A file dropped where nothing handles it must not make the browser leave the app to show it.
+  const holdFiles = (e: DragEvent) => {
+    if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+  };
 </script>
+
+<svelte:window ondragover={holdFiles} ondrop={holdFiles} />
 
 {#if app.screen === 'editor' && app.project}
   <Editor />

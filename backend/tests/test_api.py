@@ -189,3 +189,42 @@ def test_changes_require_textcut_header(env):
 def test_binds_localhost_only():
     from textcut import main
     assert main.HOST == "127.0.0.1"
+
+
+def test_locate_finds_dropped_file_near_recent_projects(env, tmp_path, tone_wav, monkeypatch):
+    import shutil
+    from textcut import locate
+    monkeypatch.setattr(locate, "local_drives", lambda: [])
+    client, app = env
+    folder = tmp_path / "shoot"
+    folder.mkdir()
+    first = shutil.copy(tone_wav, folder / "first.wav")
+    make_project(client, app, first)
+    dropped = Path(shutil.copy(tone_wav, folder / "second take.wav"))
+    st = dropped.stat()
+    r = client.post("/api/locate", json={"name": "second take.wav", "size": st.st_size,
+                                         "modified_ms": st.st_mtime * 1000})
+    assert r.status_code == 200 and Path(r.json()["path"]) == dropped
+    r = client.post("/api/locate", json={"name": "second take.wav", "size": 1, "modified_ms": 0})
+    assert r.json()["path"] is None
+
+
+def test_import_copies_dropped_file_and_opens_it(env, tone_wav):
+    client, app = env
+    data = tone_wav.read_bytes()
+    r = client.post("/api/import", params={"name": r"..\evil/Take 1.wav"}, content=data)
+    assert r.status_code == 200, r.text
+    p = r.json()["project"]
+    saved = Path(p["media"]["path"])
+    assert saved.name == "Take 1.wav" and saved.read_bytes() == data
+    assert saved.parent == app.state.textcut.cfg.data_dir / "imported"
+    # A second import of the same name doesn't overwrite the first copy.
+    r2 = client.post("/api/import", params={"name": "Take 1.wav"}, content=data)
+    assert Path(r2.json()["project"]["media"]["path"]) != saved
+
+
+def test_import_rejects_non_media(env):
+    client, _ = env
+    r = client.post("/api/import", params={"name": "notes.wav"}, content=b"not audio")
+    assert r.status_code == 400
+    assert not list((client.app.state.textcut.cfg.data_dir / "imported").glob("notes*"))

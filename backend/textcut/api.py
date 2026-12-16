@@ -100,6 +100,27 @@ class Relink(BaseModel):
     media_path: str
 
 
+class Locate(BaseModel):
+    name: str
+    size: int
+    modified_ms: float
+
+
+def _safe_filename(name: str) -> str:
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    base = "".join(c for c in base if c not in '<>:"|?*' and ord(c) >= 32).strip(" .")
+    return base or "Dropped media"
+
+
+def _unique(path: Path) -> Path:
+    n = 2
+    out = path
+    while out.exists():
+        out = path.with_name(f"{path.stem} ({n}){path.suffix}")
+        n += 1
+    return out
+
+
 class TranscribeReq(BaseModel):
     engine: str = "elevenlabs"
     model: str | None = None
@@ -209,6 +230,34 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         try:
             p = S.store.create(path)
         except Exception as e:
+            raise HTTPException(400, f"Couldn't read that file as audio/video ({type(e).__name__}).")
+        return {"project": p.model_dump(mode="json"), "view": S.view(p), "media_missing": False}
+
+    @app.post("/api/locate")
+    def locate_file(body: Locate):
+        """Find a file dropped into the browser (which hides its path) by name, size and date."""
+        from . import locate
+        recent = [Path(r.media_path) for r in S.store.recents()]
+        found = locate.find_file(body.name, body.size, body.modified_ms,
+                                 locate.candidate_roots(recent, Path.home()))
+        return {"path": str(found) if found else None}
+
+    @app.post("/api/import")
+    async def import_file(name: str, request: Request):
+        """Fallback when a dropped file can't be found: keep a copy in the app's folder."""
+        folder = S.cfg.data_dir / "imported"
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = _unique(folder / _safe_filename(name))
+        part = dest.with_name(dest.name + ".part")
+        try:
+            with part.open("wb") as f:
+                async for chunk in request.stream():
+                    f.write(chunk)
+            part.replace(dest)
+            p = S.store.create(dest)
+        except Exception as e:
+            part.unlink(missing_ok=True)
+            dest.unlink(missing_ok=True)
             raise HTTPException(400, f"Couldn't read that file as audio/video ({type(e).__name__}).")
         return {"project": p.model_dump(mode="json"), "view": S.view(p), "media_missing": False}
 
