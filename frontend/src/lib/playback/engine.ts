@@ -24,11 +24,13 @@ export class PlaybackEngine {
   private generation = 0;
   private position = 0; // source sample while paused
   private stopAt = Infinity;
+  private loading = false; // true until the first chunk of a new plan is scheduled (clock not started)
   playing = false;
   volume = 1;
 
   onState: (playing: boolean) => void = () => {};
   onEnded: () => void = () => {};
+  onError: (message: string) => void = () => {};
 
   constructor(private sampleRate: number, private totalSamples: number, private fetchChunk: Fetcher) {}
 
@@ -38,7 +40,8 @@ export class PlaybackEngine {
   }
 
   get currentSample(): number {
-    if (!this.playing || !this.ctx) return this.position;
+    // While the first chunk of a (re)started plan loads, t0 still belongs to the previous plan.
+    if (!this.playing || !this.ctx || this.loading) return this.position;
     const out = Math.max(0, (this.ctx.currentTime - this.t0) * this.sampleRate);
     return sourceAt(this.plan, Math.floor(out));
   }
@@ -63,25 +66,36 @@ export class PlaybackEngine {
       this.gain = this.ctx.createGain();
       this.gain.connect(this.ctx.destination);
     }
+    this.loading = true;
     if (this.ctx.state === 'suspended') await this.ctx.resume();
+    if (gen !== this.generation) return; // a newer play/seek/pause happened while resuming
     this.gain!.gain.value = this.volume;
     this.plan = planSchedule(this.ranges, from, CHUNK_SECONDS * this.sampleRate, stopAt);
     this.next = 0;
-    if (!this.plan.length) return;
+    if (!this.plan.length) { this.loading = false; return; }
     this.playing = true;
     this.onState(true);
     // Wait for the first chunk so the clock starts exactly when audio does.
     const first = await this.load(0);
     if (gen !== this.generation) return;
+    if (!first) return this.fail();
     this.t0 = this.ctx.currentTime + 0.04;
-    if (first) this.start(0, first);
+    this.loading = false;
+    this.start(0, first);
     this.next = 1;
     this.pump();
-    this.timer = window.setInterval(() => this.pump(), 200);
+    this.timer = globalThis.setInterval(() => this.pump(), 200) as unknown as number;
+  }
+
+  /** Audio couldn't be loaded (e.g. the media file moved): stop instead of "playing" silence. */
+  private fail() {
+    this.halt();
+    this.onState(false);
+    this.onError("Couldn't load audio for playback. If the media file moved, relink it from the start screen.");
   }
 
   pause() {
-    if (!this.playing) return;
+    if (!this.playing && !this.loading) return;
     this.position = this.currentSample;
     this.halt();
     this.onState(false);
@@ -105,6 +119,7 @@ export class PlaybackEngine {
   // ---------- internals ----------
   private halt() {
     this.generation++;
+    this.loading = false;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     for (const s of this.sources) {
@@ -165,7 +180,8 @@ export class PlaybackEngine {
     this.next++;
     this.load(i).then((buf) => {
       this.pending.delete(i);
-      if (gen !== this.generation || !buf) return;
+      if (gen !== this.generation) return;
+      if (!buf) return this.fail();
       this.start(i, buf);
       this.pump();
     });

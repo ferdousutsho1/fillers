@@ -24,6 +24,7 @@ class Player {
       this.playing = on;
       if (on) this.loop(); else this.sample = this.engine?.currentSample ?? 0;
     };
+    this.engine.onError = (msg) => app.toast(msg, 'error', undefined, 8000);
     this.engine.setRanges(app.keepRanges);
     this.sample = 0;
   }
