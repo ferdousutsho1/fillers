@@ -16,7 +16,7 @@ from .config import AppConfig, config_path as default_config_path, load_config, 
 from .export import fcpxml as fcpxml_mod
 from .export.srt import write_srt
 from .export.txt import write_txt
-from .export.wav import render_wav
+from .export.wav import render_plan
 from .fillers import find_fillers
 from .history import History, ProjectState
 from .jobs import JobManager
@@ -478,7 +478,8 @@ def create_app(config_path: Path | None = None) -> FastAPI:
             raise HTTPException(400, "Export would overwrite the original media.")
         files = []
         if body.wav:
-            files.append(render_wav(S.working_wav(p), ranges, base.with_suffix(".wav")))
+            plan = E.output_plan(p.edits, p.media.total_samples, sr)
+            files.append(render_plan(S.working_wav(p), plan, base.with_suffix(".wav")))
         if body.fcpxml:
             files.append(fcpxml_mod.write_fcpxml(p, ranges, body.fcpxml_mode, fps, base.with_suffix(".fcpxml")))
         if body.srt:

@@ -191,3 +191,48 @@ def test_txt_paragraphs_without_deleted(tmp_path):
     ranges = [(0, round(0.8 * SR)), (round(1.57 * SR), 2 * SR)]
     out = txt.write_txt(tr(ws), ranges, SR, tmp_path / "t.txt")
     assert out.read_text(encoding="utf-8").strip() == "Joe: A\n\nMonica: B"
+
+
+# ---------- render_plan (cut styles) ----------
+from textcut.edits import PlanSeg  # noqa: E402
+
+
+def _dc(path, n=48000, value=0.5):
+    sf.write(str(path), np.full((n, 1), value, dtype="float32"), 48000, subtype="FLOAT")
+    return path
+
+
+def test_plain_plan_renders_identically(tone_wav, tmp_path):
+    ranges = [(0, 48000), (96123, 120000), (130000, 140000)]
+    a = wav.render_wav(tone_wav, ranges, tmp_path / "a.wav")
+    b = wav.render_plan(tone_wav, [PlanSeg(s, e) for s, e in ranges], tmp_path / "b.wav")
+    assert a.read_bytes() == b.read_bytes()
+
+
+def test_silence_segment_is_zero_and_length_kept(tone_wav, tmp_path):
+    plan = [PlanSeg(0, 24000), PlanSeg(24000, 36000, muted=True), PlanSeg(36000, 72000)]
+    out = wav.render_plan(tone_wav, plan, tmp_path / "s.wav")
+    data, sr = sf.read(str(out), always_2d=True)
+    assert len(data) == 72000
+    assert np.all(data[24000:36000] == 0)
+    assert np.abs(data[20000:23800]).max() > 0.1
+
+
+def test_crossfade_keeps_length_and_is_continuous(tmp_path):
+    src = _dc(tmp_path / "dc.wav")
+    n = 960  # 20 ms
+    plan = [PlanSeg(0, 20000, fade_out=n), PlanSeg(30000, 48000, fade_in=n)]
+    out = wav.render_plan(src, plan, tmp_path / "x.wav")
+    data, _ = sf.read(str(out), always_2d=True)
+    assert len(data) == 38000
+    join = data[20000 - 2000:20000 + 2000, 0]
+    assert join.min() >= 0.49  # no dip or gap at the join
+    assert join.max() <= 0.5 * np.sqrt(2) + 1e-3  # equal-power on identical signals peaks at sqrt(2)
+
+
+def test_crossfade_handles_clamped_at_file_edges(tmp_path):
+    src = _dc(tmp_path / "dc.wav", n=10000)
+    plan = [PlanSeg(0, 9990, fade_out=10), PlanSeg(9995, 10000, fade_in=10)]
+    out = wav.render_plan(src, plan, tmp_path / "e.wav")
+    data, _ = sf.read(str(out), always_2d=True)
+    assert len(data) == 9995 and np.isfinite(data).all()
