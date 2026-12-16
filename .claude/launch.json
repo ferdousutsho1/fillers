@@ -4,8 +4,8 @@
     {
       "name": "textcut",
       "runtimeExecutable": "G:\\Projects\\Descript Alternative\\backend\\.venv\\Scripts\\python.exe",
-      "runtimeArgs": ["-c", "import os; os.environ['TEXTCUT_DATA_DIR']=r'G:\\Projects\\Descript Alternative\\.dev-data'; import uvicorn; from textcut.api import create_app; uvicorn.run(create_app(), host='127.0.0.1', port=8765, log_level='warning')"],
-      "port": 8765
+      "runtimeArgs": ["-c", "import os; os.environ['TEXTCUT_DATA_DIR']=r'G:\\Projects\\Descript Alternative\\.dev-data'; import uvicorn; from textcut.api import create_app; uvicorn.run(create_app(), host='127.0.0.1', port=8766, log_level='warning')"],
+      "port": 8766
     }
   ]
 }
