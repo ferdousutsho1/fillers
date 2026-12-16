@@ -33,3 +33,13 @@ track (20 clips spread over 2 tracks). Errors of up to 40 ms fail the ≤ 1 ms c
 - Video projects: picture is frame-cut anyway; the frame-snapped timeline is used for video too.
   The "precise video" FCPXML writer (video clips + connected exact audio) stays in the code but is
   not offered, since Resolve would floor the connected audio clips the same way.
+
+## Muted segments (2026-12-16, timeline and cut styles design)
+
+Tested in Resolve 21.1 with a 10 s 25 fps test video, three spine `asset-clip`s, the middle one muted two ways:
+
+- **A: `<adjust-volume amount="-96dB"/>` inside the clip.** Imported with the middle audio item at
+  `AudioVolume = -96.0` and its neighbours at 0.0. Works.
+- **B: `srcEnable="video"` on the spine clip.** Ignored: the middle clip still imported with audio at 0 dB.
+
+Decision: muted segments in the frame-snapped export are written as clips with `adjust-volume -96dB`.
