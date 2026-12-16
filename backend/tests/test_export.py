@@ -236,3 +236,42 @@ def test_crossfade_handles_clamped_at_file_edges(tmp_path):
     out = wav.render_plan(src, plan, tmp_path / "e.wav")
     data, _ = sf.read(str(out), always_2d=True)
     assert len(data) == 9995 and np.isfinite(data).all()
+
+
+def test_srt_with_silence_keeps_later_timing(tmp_path):
+    # words3: A 0-0.5, um 0.8-1.1, B 1.6-2.0. Silence over "um": B keeps its source time, um disappears.
+    plan = [PlanSeg(0, round(0.8 * SR)), PlanSeg(round(0.8 * SR), round(1.1 * SR), muted=True),
+            PlanSeg(round(1.1 * SR), 2 * SR)]
+    out = srt.write_srt(tr(words3()), plan, SR, tmp_path / "s.srt",
+                        words_per_caption=1, max_chars=42, speaker_names=False)
+    text = out.read_text(encoding="utf-8")
+    assert "um" not in text
+    assert "00:00:01,600 --> 00:00:02,000\nB" in text
+
+
+def test_srt_all_plain_plan_matches_ranges(tmp_path):
+    ranges = [(0, round(0.8 * SR)), (round(1.6 * SR), 2 * SR)]
+    a = srt.write_srt(tr(words3()), ranges, SR, tmp_path / "a.srt", words_per_caption=2, max_chars=42,
+                      speaker_names=False).read_text(encoding="utf-8")
+    b = srt.write_srt(tr(words3()), [PlanSeg(s, e) for s, e in ranges], SR, tmp_path / "b.srt",
+                      words_per_caption=2, max_chars=42, speaker_names=False).read_text(encoding="utf-8")
+    assert a == b
+
+
+def test_snap_plan_plain_equals_snap_ranges():
+    from textcut.edits import snap_plan, snap_ranges
+    ranges = [(1000, 47000), (47500, 90000), (100123, 140000)]
+    got = [(s.start, s.end) for s in snap_plan([PlanSeg(s, e) for s, e in ranges], SR, 25.0, 144000)]
+    assert got == snap_ranges(ranges, SR, 25.0, total=144000)
+
+
+def test_snap_plan_shared_boundaries():
+    from textcut.edits import snap_plan
+    spf = SR // 25  # 1920
+    plan = [PlanSeg(1000, 50000), PlanSeg(50000, 60500, muted=True), PlanSeg(60500, 100000)]
+    snapped = snap_plan(plan, SR, 25.0, 144000)
+    assert [s.muted for s in snapped] == [False, True, False]
+    for a, b in zip(snapped, snapped[1:]):
+        assert a.end == b.start  # still contiguous
+    assert all(s.start % spf == 0 for s in snapped)
+    assert snapped[0].start == 0 and snapped[-1].end == 53 * spf  # outer edges round outward

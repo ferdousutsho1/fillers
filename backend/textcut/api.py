@@ -470,7 +470,8 @@ def create_app(config_path: Path | None = None) -> FastAPI:
             raise HTTPException(400, "Transcribe the project before exporting subtitles or text.")
         sr = p.media.sample_rate
         fps = body.fps or p.media.fps or S.cfg.default_fps
-        ranges = E.keep_ranges(p.edits, p.media.total_samples)
+        plan = E.output_plan(p.edits, p.media.total_samples, sr)
+        ranges = E.unmuted_ranges(plan)
         out_dir = Path(body.out_dir) if body.out_dir else Path(p.media.path).parent
         out_dir.mkdir(parents=True, exist_ok=True)
         base = out_dir / f"{p.name} - Fillers Removed"
@@ -478,21 +479,20 @@ def create_app(config_path: Path | None = None) -> FastAPI:
             raise HTTPException(400, "Export would overwrite the original media.")
         files = []
         if body.wav:
-            plan = E.output_plan(p.edits, p.media.total_samples, sr)
             files.append(render_plan(S.working_wav(p), plan, base.with_suffix(".wav")))
         if body.fcpxml:
             files.append(fcpxml_mod.write_fcpxml(p, ranges, body.fcpxml_mode, fps, base.with_suffix(".fcpxml")))
         if body.srt:
-            srt_ranges = ranges
+            srt_plan = plan
             if body.srt_timing == "timeline" and body.fcpxml_mode == "snapped":
-                srt_ranges = E.snap_ranges(ranges, sr, fps, total=p.media.total_samples)
-            files.append(write_srt(p.transcript, srt_ranges, sr, base.with_suffix(".srt"),
+                srt_plan = E.snap_plan(plan, sr, fps, total=p.media.total_samples)
+            files.append(write_srt(p.transcript, srt_plan, sr, base.with_suffix(".srt"),
                                    body.words_per_caption or S.cfg.words_per_caption,
                                    body.max_chars or S.cfg.max_chars_per_line, body.speaker_names))
         if body.txt:
-            files.append(write_txt(p.transcript, ranges, sr, base.with_suffix(".txt")))
+            files.append(write_txt(p.transcript, plan, sr, base.with_suffix(".txt")))
         return {"files": [str(f) for f in files], "out_dir": str(out_dir),
-                "duration": E.output_length(ranges) / sr}
+                "duration": E.plan_length(plan) / sr}
 
     # ---------- local models ----------
     @app.get("/api/models")

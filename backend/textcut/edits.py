@@ -286,3 +286,40 @@ def frame_segments(ranges: list[Range], sr: int, fps: float) -> list[Segment]:
         segs.append(Segment(src_start=s, src_end=e, frames=out_end - out_start,
                             picture_start_frame=round(s / spf), out_start_frame=out_start))
     return segs
+
+
+def as_plan(plan_or_ranges) -> list[PlanSeg]:
+    """Accept an output plan or plain kept ranges (treated as an all-plain plan)."""
+    return [x if isinstance(x, PlanSeg) else PlanSeg(int(x[0]), int(x[1])) for x in plan_or_ranges]
+
+
+def snap_plan(plan: list[PlanSeg], sr: int, fps: float, total: int) -> list[PlanSeg]:
+    """Frame-snap an output plan for the Resolve timeline (fades dropped; the timeline cuts plainly).
+
+    Source-contiguous segments (a muted part touching kept audio) form a run: the run's outer edges round
+    outward like snap_ranges (never clipping a word), its inner boundaries round to the nearest frame so
+    the pieces stay contiguous. An all-plain plan snaps exactly like snap_ranges."""
+    spf = samples_per_frame(sr, fps)
+    runs: list[list[PlanSeg]] = []
+    for seg in plan:
+        if seg.end <= seg.start:
+            continue
+        if runs and runs[-1][-1].end == seg.start:
+            runs[-1].append(seg)
+        else:
+            runs.append([seg])
+    out: list[list] = []  # [start, end, muted]
+    for run in runs:
+        bounds = [run[0].start] + [s.end for s in run]
+        snapped = ([round(math.floor(bounds[0] / spf + 1e-9) * spf)]
+                   + [round(round(b / spf) * spf) for b in bounds[1:-1]]
+                   + [min(total, round(math.ceil(bounds[-1] / spf - 1e-9) * spf))])
+        for seg, s, e in zip(run, snapped, snapped[1:]):
+            if out and s <= out[-1][1]:
+                s = out[-1][1]
+                if seg.muted == out[-1][2]:
+                    out[-1][1] = max(out[-1][1], e)
+                    continue
+            if e > s:
+                out.append([s, e, seg.muted])
+    return [PlanSeg(s, e, m) for s, e, m in out if e > s]

@@ -7,9 +7,9 @@ from ..models import Transcript
 from .common import kept_words, speaker_name
 
 
-def write_txt(transcript: Transcript, ranges: list[tuple[int, int]], sr: int, out: Path) -> Path:
+def write_txt(transcript: Transcript, plan, sr: int, out: Path) -> Path:
     paras: list[tuple[str | None, list[str]]] = []
-    for kw in kept_words(transcript, ranges, sr):
+    for kw in kept_words(transcript, plan, sr):
         if not paras or paras[-1][0] != kw.word.speaker:
             paras.append((kw.word.speaker, []))
         paras[-1][1].append(kw.text)

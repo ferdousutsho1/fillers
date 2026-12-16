@@ -277,3 +277,16 @@ def test_peaks_edited_endpoint(env, tone_wav):
     pid = make_project(client, app, tone_wav)
     r = client.get(f"/api/projects/{pid}/peaks-edited", params={"out_start": 0, "out_end": 48000, "buckets": 10})
     assert r.status_code == 200 and len(r.json()) == 10
+
+
+def test_export_follows_plan_with_silence(env, tone_wav, tmp_path):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    client.post(f"/api/projects/{pid}/fillers/remove", json={"categories": ["um"], "style": "silence"})
+    r = client.post(f"/api/projects/{pid}/export", json={"wav": True, "srt": True, "out_dir": str(tmp_path)}).json()
+    assert abs(r["duration"] - 3.0) < 1e-6  # silence keeps the length
+    srt_text = next(Path(f) for f in r["files"] if f.endswith(".srt")).read_text(encoding="utf-8")
+    assert "um" not in srt_text.split() and "hello" in srt_text
+    data, sr = sf.read(next(f for f in r["files"] if f.endswith(".wav")), always_2d=True)
+    assert len(data) == 3 * sr
+    assert abs(data[round(0.75 * sr):round(0.85 * sr)]).max() == 0

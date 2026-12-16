@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..edits import TimeMapper
+from ..edits import TimeMapper, as_plan
 from ..models import Transcript, Word
 
 
@@ -14,9 +14,14 @@ class KeptWord:
     end: int
 
 
-def kept_words(transcript: Transcript, ranges: list[tuple[int, int]], sr: int) -> list[KeptWord]:
-    """Non-deleted spoken words with their output-time span (partly cut words are clipped)."""
-    tm = TimeMapper(ranges)
+def kept_words(transcript: Transcript, plan, sr: int) -> list[KeptWord]:
+    """Non-deleted spoken words with their output-time span (partly cut words are clipped).
+
+    `plan` is an output plan or plain kept ranges. Muted parts (silence, gap) take output time but their
+    words are left out."""
+    plan = as_plan(plan)
+    tm = TimeMapper([(g.start, g.end) for g in plan])
+    heard = TimeMapper([(g.start, g.end) for g in plan if not g.muted])
     out: list[KeptWord] = []
     for w in transcript.words:
         if w.kind != "word":
@@ -25,9 +30,9 @@ def kept_words(transcript: Transcript, ranges: list[tuple[int, int]], sr: int) -
         if not text:
             continue
         s, e = round(w.start * sr), round(w.end * sr)
-        span = tm.clip(s, max(e, s + 1))
-        if span is None:
+        if heard.clip(s, max(e, s + 1)) is None:
             continue
+        span = tm.clip(s, max(e, s + 1))
         out.append(KeptWord(w, text, span[0], span[1]))
     return out
 
