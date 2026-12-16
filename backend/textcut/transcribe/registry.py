@@ -44,21 +44,16 @@ class ModelSpec(BaseModel):
     notes: str
     keeps_fillers: bool
     initial_prompt: str | None = None
-    # Extra repos downloaded into subfolders, e.g. {"aligner": "<repo>"}
-    extra_repos: dict[str, str] = {}
 
 
-ALIGNER_EN = "nyralabs/nyra_forced_aligner_en"
-
-_CW_NOTES = ("Verbatim: keeps um/uh, stutters and sounds, with forced-aligned word timings. "
+_CW_NOTES = ("Verbatim: keeps um/uh, stutters and sounds like [laughter]. "
              "Non-commercial licence (fine for personal use).")
 
 CATALOG: list[ModelSpec] = [
-    ModelSpec(id="crisperwhisper", name="CrisperWhisper 2.0 large", size_gb=3.2, engine="crisperwhisper",
-              hf_repo="nyralabs/CrisperWhisper2.0_large", keeps_fillers=True, notes=_CW_NOTES,
-              extra_repos={"aligner": ALIGNER_EN}),
-    ModelSpec(id="crisperwhisper-medium", name="CrisperWhisper 2.0 medium", size_gb=1.6, engine="crisperwhisper",
-              hf_repo="nyralabs/CrisperWhisper2.0_medium", keeps_fillers=True, extra_repos={"aligner": ALIGNER_EN},
+    ModelSpec(id="crisperwhisper", name="CrisperWhisper 2.0 large", size_gb=3.1, engine="crisperwhisper",
+              hf_repo="nyralabs/CrisperWhisper2.0_large", keeps_fillers=True, notes=_CW_NOTES),
+    ModelSpec(id="crisperwhisper-medium", name="CrisperWhisper 2.0 medium", size_gb=1.5, engine="crisperwhisper",
+              hf_repo="nyralabs/CrisperWhisper2.0_medium", keeps_fillers=True,
               notes="Near-large quality at half the size. " + _CW_NOTES),
     ModelSpec(id="faster-whisper-large-v3", name="Whisper large-v3", size_gb=3.1, engine="faster-whisper",
               hf_repo="Systran/faster-whisper-large-v3",
@@ -110,10 +105,7 @@ def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], 
 
     def run():
         try:
-            fetch = _snapshot_download()
-            fetch(repo_id=s.hf_repo, local_dir=str(d))
-            for sub, repo in s.extra_repos.items():
-                fetch(repo_id=repo, local_dir=str(d / sub))
+            _snapshot_download()(repo_id=s.hf_repo, local_dir=str(d))
         except Exception as e:  # reported below
             result["error"] = e
 

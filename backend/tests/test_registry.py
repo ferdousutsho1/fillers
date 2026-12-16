@@ -59,7 +59,7 @@ def test_download_marks_complete(tmp_path, monkeypatch):
     assert registry.installed(tmp_path) == ["crisperwhisper"]
 
 
-def test_crisper_download_includes_aligner(tmp_path, monkeypatch):
+def test_crisper_download_is_model_only(tmp_path, monkeypatch):
     got = []
 
     def fake_snapshot(repo_id, local_dir, **kw):
@@ -69,8 +69,7 @@ def test_crisper_download_includes_aligner(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "_snapshot_download", lambda: fake_snapshot)
     registry.download(tmp_path, "crisperwhisper-medium", lambda f, m: None)
     d = registry.model_dir(tmp_path, "crisperwhisper-medium")
-    assert got == [("nyralabs/CrisperWhisper2.0_medium", str(d)),
-                   ("nyralabs/nyra_forced_aligner_en", str(d / "aligner"))]
+    assert got == [("nyralabs/CrisperWhisper2.0_medium", str(d))]
 
 
 def test_download_reports_growing_progress(tmp_path, monkeypatch):
@@ -112,6 +111,16 @@ def test_crisper_words_mapped(tmp_path):
     ws = words_from_result(res)
     assert [w.text for w in ws] == ["um", "so", "(laughter)", "th-"]
     assert [w.kind for w in ws] == ["word", "word", "event", "word"]
+
+
+def test_crisper_fillers_lowercased_and_split():
+    from types import SimpleNamespace as NS
+    from textcut.transcribe.local_crisper import words_from_result
+    res = NS(words=[NS(word="[UM]", start=0.1, end=0.4, kind=None),
+                    NS(word="[UH]", start=0.5, end=0.7, kind=None),
+                    NS(word="[breath]", start=0.8, end=1.0, kind=None)])
+    ws = words_from_result(res)
+    assert [(w.text, w.kind) for w in ws] == [("um", "word"), ("uh", "word"), ("(breath)", "event")]
 
 
 def test_local_engines_hidden_when_runtime_missing(tmp_path, monkeypatch):

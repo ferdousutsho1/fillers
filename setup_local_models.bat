@@ -8,7 +8,7 @@ cd /d "%~dp0"
 if not exist backend\.venv\Scripts\python.exe call setup.bat || exit /b 1
 set PY=backend\.venv\Scripts\python
 %PY% -m pip install torch --index-url https://download.pytorch.org/whl/cu128 || goto :error
-%PY% -m pip install "crisperwhisper[transformers,align]>=2.2.0" || goto :error
+%PY% -m pip install "crisperwhisper[transformers]>=2.2.0" || goto :error
 %PY% -m pip install "faster-whisper>=1.1" "huggingface_hub>=0.24" nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10" || goto :error
 echo.
 echo Local transcription installed. Restart TextCut, then open Models to download a model.

@@ -24,7 +24,8 @@ def words_from_result(result) -> list[Word]:
         if kind in _SOUND_KINDS or (inner and kind != "filler" and inner.lower() not in ("um", "uh", "hm", "mm")):
             text, wkind = f"({inner or raw})", "event"
         else:
-            text, wkind = (inner if inner else raw), "word"
+            # bracketed fillers ([UM], [uh]) shown lower-case like Descript; plain words kept as spoken
+            text, wkind = (inner.lower() if inner else raw), "word"
         out.append(Word(id=len(out), text=text, start=float(w.start), end=float(w.end), kind=wkind))
     return out
 
@@ -50,9 +51,13 @@ class CrisperTranscriber:
             model = _load_model(CrisperWhisperModel, self.path, gpu)
             if cancel.is_set():
                 raise Cancelled()
-            on_progress(0.1, f"Transcribing on {'GPU' if gpu else 'CPU'}… (progress updates when done)")
-            result = model.transcribe(str(audio), language=language, mode="verbatim",
-                                      timing_method="forced_aligner")
+            import soundfile as sf
+            minutes = sf.info(str(audio)).duration / 60
+            est = max(1, round(minutes * (0.15 if gpu else 1.5)))  # measured ~0.12x real time on an RTX 5060 Ti
+            on_progress(0.1, f"Transcribing on {'GPU' if gpu else 'CPU'}… about {est} min for this file")
+            # Word timings from CrisperWhisper's supervised cross-attention alignment. (Its forced-aligner
+            # option is incompatible with every published nyra-forced-aligner release as of 2.2.0.)
+            result = model.transcribe(str(audio), language=language, mode="verbatim", word_timestamps=True)
             if cancel.is_set():
                 raise Cancelled()
             words = words_from_result(result)
@@ -72,8 +77,4 @@ def _load_model(cls, path: Path, gpu: bool):
     backend="transformers" is explicit: the upstream ctranslate2 installed for Whisper would otherwise make
     "auto" choose the ct2 path, which needs the CrisperWhisper fork and a one-time conversion.
     """
-    from crisperwhisper.alignment import ForcedAligner
-    device = "cuda" if gpu else "cpu"
-    aligner_dir = path / "aligner"
-    aligner = ForcedAligner(model=str(aligner_dir), device=device) if aligner_dir.is_dir() else None
-    return cls(str(path), backend="transformers", device=device, forced_aligner=aligner)
+    return cls(str(path), backend="transformers", device="cuda" if gpu else "cpu")
