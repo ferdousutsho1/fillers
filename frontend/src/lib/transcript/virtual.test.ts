@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildParagraphs, deletedWords, visibleParagraphs, wordAt } from './virtual';
+import { buildParagraphs, deletedWords, visibleParagraphs, wordAt, wordNear } from './virtual';
 import type { Range, Word } from '../types';
 
 const w = (id: number, start: number, end: number, speaker = 's0'): Word =>
@@ -48,5 +48,30 @@ describe('wordAt', () => {
     expect(wordAt(words, 0.5 * 48000, 48000)).toBe(0);
     expect(wordAt(words, 1.5 * 48000, 48000)).toBe(0);
     expect(wordAt(words, 2.2 * 48000, 48000)).toBe(1);
+  });
+});
+
+describe('wordNear', () => {
+  const W = (i: number, start: number, end: number) => ({ id: i, text: `w${i}`, start, end, speaker: null, kind: 'word', corrected: null, display: `w${i}` }) as Word;
+  const ws = [W(0, 0, 1), W(1, 2, 3), W(2, 5, 6), W(3, 8, 9)];
+  const sr = 10;
+
+  it('picks the word containing the sample', () => {
+    expect(wordNear(ws, new Set(), 25, sr)).toBe(1);
+  });
+
+  it('in a pause, picks the nearest word edge', () => {
+    expect(wordNear(ws, new Set(), 36, sr)).toBe(1); // 0.6 s after w1 ends, 1.4 s before w2
+    expect(wordNear(ws, new Set(), 44, sr)).toBe(2);
+  });
+
+  it('skips deleted words', () => {
+    expect(wordNear(ws, new Set([1]), 25, sr)).toBe(0);
+    expect(wordNear(ws, new Set([0, 1, 2, 3]), 25, sr)).toBe(-1);
+  });
+
+  it('before the first or after the last word', () => {
+    expect(wordNear(ws, new Set(), 0, sr)).toBe(0);
+    expect(wordNear(ws, new Set(), 999, sr)).toBe(3);
   });
 });

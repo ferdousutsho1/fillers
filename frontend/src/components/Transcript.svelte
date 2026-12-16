@@ -112,10 +112,69 @@
     return lo <= hi ? [lo, hi] : null;
   }
 
+  // ---------- selection shared with the timeline ----------
+  let settingDom = false; // ignore our own selectionchange while mirroring a timeline selection
+
+  function onSelectionChange() {
+    if (settingDom || !content) return;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && !sel.isCollapsed && content.contains(sel.anchorNode)) {
+      const r = selectedWords();
+      if (r) editor.selectWords(r[0], r[1], 'transcript');
+    } else if (editor.selectionSource === 'transcript' && editor.selection?.kind === 'words') {
+      editor.clearSelection();
+    }
+  }
+  $effect(() => {
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  });
+
+  // Mirror a word selection made on the timeline as a real text selection here.
+  $effect(() => {
+    const sel = editor.selection;
+    if (editor.selectionSource !== 'timeline') return;
+    if (sel?.kind !== 'words') {
+      if (sel?.kind === 'range') {
+        settingDom = true;
+        window.getSelection()?.removeAllRanges();
+        requestAnimationFrame(() => (settingDom = false));
+      }
+      return;
+    }
+    scrollToWord(sel.first, 'nearest');
+    tick().then(() => requestAnimationFrame(() => {
+      if (!content) return;
+      const spans = [...content.querySelectorAll<HTMLElement>('.w')].filter((el) => {
+        const i = Number(el.dataset.i);
+        return i >= sel.first && i <= sel.last;
+      });
+      if (!spans.length) return;
+      settingDom = true;
+      const r = document.createRange();
+      r.setStartBefore(spans[0]);
+      r.setEndAfter(spans[spans.length - 1]);
+      const ws = window.getSelection();
+      ws?.removeAllRanges();
+      ws?.addRange(r);
+      requestAnimationFrame(() => (settingDom = false));
+    }));
+  });
+
+  /** Delete (or restore) the shared selection: words from either view, or an exact range from the timeline. */
   export async function deleteSelection() {
-    const r = selectedWords();
-    if (!r || !app.project) return false;
+    const sel = editor.selection;
+    if (!app.project) return false;
+    if (sel?.kind === 'range') {
+      const id = app.project.id;
+      editor.clearSelection();
+      await app.edit(() => api.cutRange(id, Math.round(sel.start), Math.round(sel.end)));
+      return true;
+    }
+    const r: [number, number] | null = sel?.kind === 'words' ? [sel.first, sel.last] : selectedWords();
+    if (!r) return false;
     const [a, b] = r;
+    editor.clearSelection();
     let allDeleted = true;
     for (let i = a; i <= b; i++) if (!deleted.has(i)) { allDeleted = false; break; }
     window.getSelection()?.removeAllRanges();
@@ -134,6 +193,7 @@
     const el = (e.target as HTMLElement).closest<HTMLElement>('.w');
     if (!el) return;
     player.seek(Math.round(words[Number(el.dataset.i)].start * sr));
+    editor.revealPlayhead++;
   }
 
   // ---------- text correction ----------
@@ -212,7 +272,8 @@
           {/if}
           <p>{#each { length: p.last - p.first + 1 } as _, k}{@const i = p.first + k}{@const w = words[i]}<span
               class="w" data-i={i} class:del={deleted.has(i)} class:ev={w.kind === 'event'}
-              class:fil={editor.highlighted.has(i)}
+              class:fil={editor.highlighted.has(i)} class:u={editor.underlined.has(i)}
+              class:rsel={editor.rangeWords.has(i)}
               class:match={editor.current !== null && i >= editor.current.first && i <= editor.current.last}
               class:fixed={w.corrected !== null}>{display(w)}</span>{' '}{/each}</p>
         </div>
@@ -252,6 +313,11 @@
     text-decoration: line-through; text-decoration-color: var(--accent); text-decoration-thickness: 1.5px;
   }
   .hide-deleted .w.del { display: none; }
+  .w.u {
+    text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 1.5px;
+    text-underline-offset: 4px;
+  }
+  .w.rsel { background: var(--accent-soft); }
   .w.fil { background: var(--marker); box-shadow: 0 0 0 1px var(--marker); }
   .w.match { background: var(--marker-strong); box-shadow: 0 0 0 2px var(--marker-strong); }
   :global(.w.now) { color: var(--accent); }

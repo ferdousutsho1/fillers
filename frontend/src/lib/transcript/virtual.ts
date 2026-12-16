@@ -82,3 +82,19 @@ export function wordAt(words: Word[], sample: number, sr: number): number {
   }
   return ans;
 }
+
+/** Nearest word to a source sample that isn't deleted: the word containing it, else the closest edge. -1 if none. */
+export function wordNear(words: Word[], deleted: Set<number>, sample: number, sr: number): number {
+  if (!words.length) return -1;
+  const t = sample / sr;
+  const i = Math.max(0, wordAt(words, sample, sr));
+  const dist = (k: number) => (t < words[k].start ? words[k].start - t : t > words[k].end ? t - words[k].end : 0);
+  let left = i;
+  while (left >= 0 && deleted.has(left)) left--;
+  let right = i + 1;
+  while (right < words.length && deleted.has(right)) right++;
+  if (left < 0 && right >= words.length) return -1;
+  if (left < 0) return right;
+  if (right >= words.length) return left;
+  return dist(right) < dist(left) ? right : left;
+}

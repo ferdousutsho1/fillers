@@ -51,7 +51,7 @@
       case 'j': case 'J': case 'ArrowLeft': if (!mod) { e.preventDefault(); player.nudge(e.key === 'ArrowLeft' ? -1 : -5); } break;
       case 'l': case 'L': case 'ArrowRight': if (!mod) { e.preventDefault(); player.nudge(e.key === 'ArrowRight' ? 1 : 5); } break;
       case 'k': case 'K': player.pause(); break;
-      case 'Escape': window.getSelection()?.removeAllRanges(); editor.matchIndex = -1; break;
+      case 'Escape': window.getSelection()?.removeAllRanges(); editor.clearSelection(); editor.matchIndex = -1; break;
     }
   }
 </script>
