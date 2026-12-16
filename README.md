@@ -24,10 +24,34 @@ libraries), restart Fillers, then download a model on the **Models** page.
 
 - **Select words → Delete** cuts them (select deleted words → Delete restores). **Ctrl+Z / Ctrl+Shift+Z** undo/redo.
 - **Fillers** panel: um / uh / hm / mm ticked by default; tick others, step through with ▲▼, Remove or Remove all.
+  Only the filler is removed — any pause after it stays. Fillers and repeated words are underlined in the text.
 - **Double-click a word** to fix its text (subtitles only, audio untouched); Fillers offers to replace the
   other occurrences. **Ctrl+H**: find & replace.
-- **Waveform**: scroll to zoom (down to 0.5 ms per pixel), drag a cut's red edges to fine-trim to the sample.
-- **Space** play/pause · **J / L** ±5 s · **← / →** ±1 s · click a word to jump there.
+- **Space** play/pause · **J / L** ±5 s · **← / →** ±1 s · click a word to jump there (the timeline follows).
+
+## Timeline
+
+- Shows the **final edit** (cut parts gone), with every word as a box on a strip above the waveform.
+- **Click** selects the word there (the nearest one in a pause) and moves the playhead; **drag on the words**
+  selects whole words; **drag on the waveform** selects an exact range. **Delete** cuts the selection. Words
+  selected in the text are highlighted on the timeline, and the other way round.
+- **Scroll** or **Ctrl+scroll** moves through time · **Alt+scroll** zooms (down to 0.5 ms per pixel) ·
+  **Shift+scroll** makes it taller or shorter (or drag its top edge). The height is remembered.
+- **Original** (top right) shows the whole recording with cuts shaded: drag a cut's red edges to trim it to the sample.
+
+## Cut styles
+
+Every cut is a plain cut unless you choose otherwise. Click a cut's marker (▼ in the ruler) to change it,
+or pick **Remove as** in the Fillers panel before removing:
+
+- **Plain cut** — removed completely.
+- **Silence** — keeps its length, muted (video keeps its picture).
+- **Gap** — a shorter muted pause (never longer than what it replaces).
+- **Crossfade** (5–100 ms, default 20) — the two sides fade into each other. Use it where a cut sounds harsh.
+
+The WAV has every style baked in. The Resolve timeline mutes silence and gaps (−96 dB on the clip) and
+writes crossfades as plain cuts — add your own in Resolve, or use the WAV. Default gap and crossfade
+lengths are in Settings.
 
 ## Export (Ctrl+E)
 
