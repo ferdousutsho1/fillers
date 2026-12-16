@@ -1,0 +1,128 @@
+@import '@fontsource/newsreader/400.css';
+@import '@fontsource/newsreader/400-italic.css';
+@import '@fontsource/newsreader/500.css';
+@import '@fontsource/instrument-sans/400.css';
+@import '@fontsource/instrument-sans/500.css';
+@import '@fontsource/instrument-sans/600.css';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/500.css';
+
+/* ---------- tokens ---------- */
+:root {
+  --font-read: 'Newsreader', Georgia, serif;
+  --font-ui: 'Instrument Sans', 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', Consolas, monospace;
+
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-lg: 14px;
+  --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
+
+  --topbar-h: 52px;
+  --dock-h: 148px;
+  --panel-w: 320px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #000;
+  --surface: #0a0a0a;
+  --raised: #141414;
+  --hover: #1c1c1c;
+  --line: #232323;
+  --line-strong: #353535;
+  --text: #f3f1ed;
+  --muted: #8d8a85;
+  --faint: #4b4946;
+  --accent: #ff4a1c;
+  --accent-ink: #000;
+  --accent-soft: rgba(255, 74, 28, 0.16);
+  --marker: rgba(255, 196, 0, 0.22);
+  --marker-strong: rgba(255, 196, 0, 0.55);
+  --wave: #6f6c68;
+  --wave-cut: #2a2a2a;
+  --playhead: #fff;
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.7);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #fff;
+  --surface: #fafaf8;
+  --raised: #f1f0ed;
+  --hover: #ebeae6;
+  --line: #e7e5e1;
+  --line-strong: #d3d0ca;
+  --text: #0b0b0a;
+  --muted: #6c6964;
+  --faint: #b3afa8;
+  --accent: #e3360b;
+  --accent-ink: #fff;
+  --accent-soft: rgba(227, 54, 11, 0.12);
+  --marker: rgba(255, 190, 0, 0.3);
+  --marker-strong: rgba(255, 170, 0, 0.65);
+  --wave: #8f8b85;
+  --wave-cut: #e4e2de;
+  --playhead: #000;
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.14);
+}
+
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 400 14px/1.45 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+#app { height: 100%; }
+::selection { background: var(--accent-soft); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+
+/* ---------- controls ---------- */
+.btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 32px; padding: 0 12px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  background: transparent; font-weight: 500; font-size: 13px; letter-spacing: 0.005em;
+  transition: background 120ms var(--ease), border-color 120ms var(--ease), color 120ms var(--ease);
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) { background: var(--hover); }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.btn.primary { background: var(--text); color: var(--bg); border-color: var(--text); }
+.btn.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.accent { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.ghost { border-color: transparent; }
+.btn.icon { width: 32px; padding: 0; justify-content: center; }
+.btn.sm { height: 26px; padding: 0 9px; font-size: 12px; }
+
+.field {
+  height: 34px; padding: 0 10px; width: 100%;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md);
+}
+.field:focus { outline: none; border-color: var(--text); }
+label.lbl { display: block; font-size: 12px; color: var(--muted); margin: 0 0 6px; letter-spacing: 0.02em; }
+
+.kbd {
+  font: 500 11px var(--font-mono); padding: 1px 5px; border-radius: 4px;
+  border: 1px solid var(--line-strong); color: var(--muted);
+}
+
+.eyebrow {
+  font: 600 11px var(--font-ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
+}
+
+/* scrollbars */
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

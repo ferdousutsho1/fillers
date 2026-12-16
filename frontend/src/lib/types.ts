@@ -1,0 +1,136 @@
+// Mirrors backend/textcut/models.py and api.py responses.
+export type Range = [number, number];
+
+export interface Word {
+  id: number;
+  text: string;
+  start: number;
+  end: number;
+  speaker: string | null;
+  kind: 'word' | 'event';
+  corrected: string | null;
+}
+
+export interface Transcript {
+  language: string;
+  engine: string;
+  model: string;
+  words: Word[];
+  speakers: Record<string, string>;
+}
+
+export interface Cut {
+  id: string;
+  start: number;
+  end: number;
+  origin: 'text' | 'filler' | 'trim';
+  word_ids: number[];
+}
+
+export interface MediaInfo {
+  path: string;
+  duration: number;
+  sample_rate: number;
+  channels: number;
+  has_video: boolean;
+  fps: number | null;
+  video_codec: string | null;
+  width: number | null;
+  height: number | null;
+  audio_codec: string;
+  total_samples: number;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  media: MediaInfo;
+  transcript: Transcript | null;
+  edits: { cuts: Cut[] };
+  created: string;
+  modified: string;
+}
+
+export interface EditView {
+  edits: { cuts: Cut[] };
+  keep_ranges: Range[];
+  corrected: Record<string, string | null>;
+  speakers: Record<string, string>;
+  can_undo: boolean;
+  can_redo: boolean;
+}
+
+export interface ProjectResponse {
+  project: Project;
+  view: EditView;
+  media_missing: boolean;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  media_path: string;
+  duration: number;
+  has_transcript: boolean;
+  media_missing: boolean;
+  modified: string;
+}
+
+export interface FillerCategory {
+  label: string;
+  patterns: string[];
+  default_on: boolean;
+}
+
+export interface AppConfig {
+  has_api_key: boolean;
+  elevenlabs_model_id: string;
+  port: number;
+  padding_ms: number;
+  default_fps: number;
+  words_per_caption: number;
+  max_chars_per_line: number;
+  theme: 'system' | 'dark' | 'light';
+  filler_categories: Record<string, FillerCategory>;
+  precise_fcpxml_supported: boolean;
+}
+
+export interface FillerGroup {
+  label: string;
+  default_on: boolean;
+  matches: { first: number; last: number }[];
+}
+
+export interface JobStatus {
+  id: string;
+  kind: string;
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  progress: number;
+  message: string;
+  result: unknown;
+}
+
+export interface ModelInfo {
+  id: string;
+  name: string;
+  size_gb: number;
+  engine: string;
+  notes: string;
+  keeps_fillers: boolean;
+  installed: boolean;
+  available: boolean;
+}
+
+export interface ExportRequest {
+  wav: boolean;
+  fcpxml: boolean;
+  fcpxml_mode: 'precise' | 'snapped';
+  srt: boolean;
+  srt_timing: 'wav' | 'timeline';
+  txt: boolean;
+  fps: number | null;
+  out_dir: string | null;
+  words_per_caption: number | null;
+  max_chars: number | null;
+  speaker_names: boolean;
+}
