@@ -8,10 +8,24 @@ from textcut.transcribe import registry
 
 def test_catalog_ids():
     ids = [m.id for m in registry.CATALOG]
-    assert ids == ["crisperwhisper", "faster-whisper-large-v3"]
+    assert ids == ["crisperwhisper", "crisperwhisper-medium", "faster-whisper-large-v3"]
     cw = registry.spec("crisperwhisper")
-    assert cw.keeps_fillers is True and cw.hf_repo == "nyrahealth/faster_CrisperWhisper"
+    assert cw.keeps_fillers is True and cw.hf_repo == "nyralabs/CrisperWhisper2.0_large"
+    assert cw.engine == "crisperwhisper"
+    assert registry.spec("crisperwhisper-medium").hf_repo == "nyralabs/CrisperWhisper2.0_medium"
+    assert registry.spec("faster-whisper-large-v3").engine == "faster-whisper"
     assert "non-commercial" in cw.notes.lower()
+
+
+def test_runtime_checked_per_engine(monkeypatch):
+    present = {"faster_whisper", "huggingface_hub"}
+    monkeypatch.setattr(registry, "_has", lambda name: name in present)
+    assert registry.runtime_available("faster-whisper") is True
+    assert registry.runtime_available("crisperwhisper") is False
+    present.add("crisperwhisper")
+    assert registry.runtime_available("crisperwhisper") is False  # still needs torch
+    present.add("torch")
+    assert registry.runtime_available("crisperwhisper") is True
 
 
 def test_installed_reflects_folders(tmp_path):
@@ -35,14 +49,28 @@ def test_download_marks_complete(tmp_path, monkeypatch):
     calls = {}
 
     def fake_snapshot(repo_id, local_dir, **kw):
-        calls["repo"] = repo_id
+        calls.setdefault("repos", []).append(repo_id)
         (tmp_path / "models" / "crisperwhisper" / "model.bin").write_text("x")
         return str(local_dir)
 
     monkeypatch.setattr(registry, "_snapshot_download", lambda: fake_snapshot)
     registry.download(tmp_path, "crisperwhisper", lambda f, m: None)
-    assert calls["repo"] == "nyrahealth/faster_CrisperWhisper"
+    assert calls["repos"][0] == "nyralabs/CrisperWhisper2.0_large"
     assert registry.installed(tmp_path) == ["crisperwhisper"]
+
+
+def test_crisper_download_includes_aligner(tmp_path, monkeypatch):
+    got = []
+
+    def fake_snapshot(repo_id, local_dir, **kw):
+        got.append((repo_id, local_dir))
+        return str(local_dir)
+
+    monkeypatch.setattr(registry, "_snapshot_download", lambda: fake_snapshot)
+    registry.download(tmp_path, "crisperwhisper-medium", lambda f, m: None)
+    d = registry.model_dir(tmp_path, "crisperwhisper-medium")
+    assert got == [("nyralabs/CrisperWhisper2.0_medium", str(d)),
+                   ("nyralabs/nyra_forced_aligner_en", str(d / "aligner"))]
 
 
 def test_download_reports_growing_progress(tmp_path, monkeypatch):
@@ -70,15 +98,28 @@ def test_unknown_model_rejected(tmp_path):
 
 def test_not_installed_model_rejected(tmp_path):
     with pytest.raises(ValueError, match="not downloaded"):
-        registry.make_transcriber("faster-whisper", "crisperwhisper", tmp_path)
+        registry.make_transcriber("crisperwhisper", "crisperwhisper", tmp_path)
+
+
+def test_crisper_words_mapped(tmp_path):
+    from types import SimpleNamespace as NS
+    from textcut.transcribe.local_crisper import words_from_result
+    res = NS(words=[NS(word="[um]", start=0.1, end=0.4, kind="filler"),
+                    NS(word="so", start=0.5, end=0.7, kind="word"),
+                    NS(word="[laughter]", start=0.8, end=1.5, kind="sound"),
+                    NS(word="th-", start=1.6, end=1.7, kind="cutoff"),
+                    NS(word=" ", start=1.7, end=1.8, kind="word")])
+    ws = words_from_result(res)
+    assert [w.text for w in ws] == ["um", "so", "(laughter)", "th-"]
+    assert [w.kind for w in ws] == ["word", "word", "event", "word"]
 
 
 def test_local_engines_hidden_when_runtime_missing(tmp_path, monkeypatch):
-    monkeypatch.setattr(registry, "runtime_available", lambda: False)
+    monkeypatch.setattr(registry, "runtime_available", lambda engine: False)
     cfg = AppConfig(data_dir=tmp_path)
     save_config(cfg, tmp_path / "c.json")
     client = TestClient(create_app(config_path=tmp_path / "c.json"))
     models = client.get("/api/models").json()
-    assert {m["id"] for m in models} == {"crisperwhisper", "faster-whisper-large-v3"}
+    assert {m["id"] for m in models} == {"crisperwhisper", "crisperwhisper-medium", "faster-whisper-large-v3"}
     assert all(m["available"] is False for m in models)
     assert client.post("/api/models/crisperwhisper/download").status_code == 400

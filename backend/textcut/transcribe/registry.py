@@ -26,23 +26,42 @@ def _dir_size(d: Path) -> int:
     return total
 
 
+Engine = Literal["crisperwhisper", "faster-whisper"]
+
+# Python modules each engine needs at runtime.
+ENGINE_MODULES: dict[str, tuple[str, ...]] = {
+    "crisperwhisper": ("crisperwhisper", "torch", "huggingface_hub"),
+    "faster-whisper": ("faster_whisper", "huggingface_hub"),
+}
+
+
 class ModelSpec(BaseModel):
     id: str
     name: str
     size_gb: float
-    engine: Literal["faster-whisper"] = "faster-whisper"
+    engine: Engine
     hf_repo: str
     notes: str
     keeps_fillers: bool
     initial_prompt: str | None = None
+    # Extra repos downloaded into subfolders, e.g. {"aligner": "<repo>"}
+    extra_repos: dict[str, str] = {}
 
+
+ALIGNER_EN = "nyralabs/nyra_forced_aligner_en"
+
+_CW_NOTES = ("Verbatim: keeps um/uh, stutters and sounds, with forced-aligned word timings. "
+             "Non-commercial licence (fine for personal use).")
 
 CATALOG: list[ModelSpec] = [
-    ModelSpec(id="crisperwhisper", name="CrisperWhisper", size_gb=3.1, hf_repo="nyrahealth/faster_CrisperWhisper",
-              keeps_fillers=True,
-              notes="Verbatim: keeps um/uh and stutters. Non-commercial licence (fine for personal use). "
-                    "Word timings slightly less precise than Scribe."),
-    ModelSpec(id="faster-whisper-large-v3", name="Whisper large-v3", size_gb=3.1, hf_repo="Systran/faster-whisper-large-v3",
+    ModelSpec(id="crisperwhisper", name="CrisperWhisper 2.0 large", size_gb=3.2, engine="crisperwhisper",
+              hf_repo="nyralabs/CrisperWhisper2.0_large", keeps_fillers=True, notes=_CW_NOTES,
+              extra_repos={"aligner": ALIGNER_EN}),
+    ModelSpec(id="crisperwhisper-medium", name="CrisperWhisper 2.0 medium", size_gb=1.6, engine="crisperwhisper",
+              hf_repo="nyralabs/CrisperWhisper2.0_medium", keeps_fillers=True, extra_repos={"aligner": ALIGNER_EN},
+              notes="Near-large quality at half the size. " + _CW_NOTES),
+    ModelSpec(id="faster-whisper-large-v3", name="Whisper large-v3", size_gb=3.1, engine="faster-whisper",
+              hf_repo="Systran/faster-whisper-large-v3",
               keeps_fillers=False,
               notes="Fast and accurate on clean speech.",
               # Nudges Whisper to write fillers instead of cleaning them up.
@@ -69,8 +88,12 @@ def installed(data_dir: Path) -> list[str]:
     return [m.id for m in CATALOG if (model_dir(data_dir, m.id) / COMPLETE_MARKER).exists()]
 
 
-def runtime_available() -> bool:
-    return all(importlib.util.find_spec(n) is not None for n in ("faster_whisper", "huggingface_hub"))
+def _has(module: str) -> bool:
+    return importlib.util.find_spec(module) is not None
+
+
+def runtime_available(engine: str) -> bool:
+    return all(_has(n) for n in ENGINE_MODULES[engine])
 
 
 def _snapshot_download():
@@ -87,7 +110,10 @@ def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], 
 
     def run():
         try:
-            _snapshot_download()(repo_id=s.hf_repo, local_dir=str(d))
+            fetch = _snapshot_download()
+            fetch(repo_id=s.hf_repo, local_dir=str(d))
+            for sub, repo in s.extra_repos.items():
+                fetch(repo_id=repo, local_dir=str(d / sub))
         except Exception as e:  # reported below
             result["error"] = e
 
@@ -119,7 +145,10 @@ def make_transcriber(engine: str, model: str | None, data_dir: Path):
         raise ValueError(f"Model {s.id} runs on {s.engine}, not {engine}")
     if s.id not in installed(data_dir):
         raise ValueError(f"{s.name} is not downloaded yet. Get it on the Models page.")
-    if not runtime_available():
+    if not runtime_available(s.engine):
         raise ValueError("Local transcription isn't installed. Run setup_local_models.bat first.")
+    if s.engine == "crisperwhisper":
+        from .local_crisper import CrisperTranscriber
+        return CrisperTranscriber(s, model_dir(data_dir, s.id))
     from .local_faster_whisper import FasterWhisperTranscriber
     return FasterWhisperTranscriber(s, model_dir(data_dir, s.id))

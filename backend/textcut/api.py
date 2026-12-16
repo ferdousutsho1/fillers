@@ -414,15 +414,14 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     def models():
         from .transcribe import registry
         inst = set(registry.installed(S.cfg.data_dir))
-        avail = registry.runtime_available()
-        return [{**m.model_dump(exclude={"initial_prompt"}), "installed": m.id in inst, "available": avail}
-                for m in registry.CATALOG]
+        return [{**m.model_dump(exclude={"initial_prompt"}), "installed": m.id in inst,
+                 "available": registry.runtime_available(m.engine)} for m in registry.CATALOG]
 
     @app.post("/api/models/{mid}/download")
     def download_model(mid: str):
         from .transcribe import registry
-        registry.spec(mid)
-        if not registry.runtime_available():
+        s = registry.spec(mid)
+        if not registry.runtime_available(s.engine):
             raise HTTPException(400, "Local transcription isn't installed. Run setup_local_models.bat first.")
         if any(j.kind == f"download:{mid}" for j in S.jobs.running()):
             raise HTTPException(409, "Already downloading")

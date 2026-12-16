@@ -1,10 +1,15 @@
 @echo off
-REM Optional: installs local (offline) transcription. About 1.5 GB of libraries; models download separately
-REM from the Models page. Uses faster-whisper + NVIDIA CUDA 12 libraries (no PyTorch needed).
+REM Optional: installs local (offline) transcription. Downloads ~4 GB of libraries; models download
+REM separately from the Models page.
+REM   - CrisperWhisper 2.0 (verbatim, keeps fillers): PyTorch with CUDA 12.8 (RTX 50-series ready)
+REM   - Whisper large-v3: faster-whisper with NVIDIA CUDA 12 libraries
 setlocal
 cd /d "%~dp0"
 if not exist backend\.venv\Scripts\python.exe call setup.bat || exit /b 1
-backend\.venv\Scripts\python -m pip install "faster-whisper>=1.1" "huggingface_hub>=0.24" nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10" || goto :error
+set PY=backend\.venv\Scripts\python
+%PY% -m pip install torch --index-url https://download.pytorch.org/whl/cu128 || goto :error
+%PY% -m pip install "crisperwhisper[transformers,align]>=2.2.0" || goto :error
+%PY% -m pip install "faster-whisper>=1.1" "huggingface_hub>=0.24" nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10" || goto :error
 echo.
 echo Local transcription installed. Restart TextCut, then open Models to download a model.
 exit /b 0

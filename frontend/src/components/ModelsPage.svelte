@@ -16,7 +16,7 @@
   }
   onMount(refresh);
 
-  const runtime = $derived(models.length > 0 && models[0].available);
+  const missingRuntime = $derived(models.some((m) => !m.available));
 
   async function download(m: ModelInfo) {
     try {
@@ -47,11 +47,11 @@
     <p class="lede">Transcribe offline on your GPU, free. ElevenLabs Scribe is still the most accurate with fillers and
       the only option with speaker labels.</p>
 
-    {#if loaded && !runtime}
+    {#if loaded && missingRuntime}
       <div class="notice">
-        <p><strong>Local transcription isn't installed yet.</strong> Close TextCut, run this once from the TextCut folder, then start it again:</p>
+        <p><strong>Local transcription isn't fully installed.</strong> Close TextCut, run this once from the TextCut folder, then start it again:</p>
         <code class="mono">setup_local_models.bat</code>
-        <p class="muted">About 1.5 GB of libraries (faster-whisper and NVIDIA CUDA). Models download separately below.</p>
+        <p class="muted">About 4 GB of libraries (PyTorch with CUDA, CrisperWhisper, faster-whisper). Models download separately below.</p>
       </div>
     {/if}
 
@@ -75,7 +75,7 @@
             {:else if job}
               <span class="muted small">Downloading…</span>
             {:else}
-              <button class="btn" disabled={!runtime} onclick={() => download(m)}><Icon name="download" size={14} />Download</button>
+              <button class="btn" disabled={!m.available} onclick={() => download(m)}><Icon name="download" size={14} />Download</button>
             {/if}
           </div>
         </li>
