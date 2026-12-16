@@ -33,7 +33,7 @@
   --line-strong: #353535;
   --text: #f3f1ed;
   --muted: #8d8a85;
-  --faint: #4b4946;
+  --faint: #67645f;
   --accent: #ff4a1c;
   --accent-ink: #000;
   --accent-soft: rgba(255, 74, 28, 0.16);
@@ -55,7 +55,7 @@
   --line-strong: #d3d0ca;
   --text: #0b0b0a;
   --muted: #6c6964;
-  --faint: #b3afa8;
+  --faint: #94908a;
   --accent: #e3360b;
   --accent-ink: #fff;
   --accent-soft: rgba(227, 54, 11, 0.12);
@@ -119,6 +119,8 @@ label.lbl { display: block; font-size: 12px; color: var(--muted); margin: 0 0 6p
 .eyebrow {
   font: 600 11px var(--font-ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
 }
+/* Plain section label used inside panels and dialogs (no tracked caps). */
+.label { font: 600 13px var(--font-ui); color: var(--text); margin: 0; }
 
 /* scrollbars */
 * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }

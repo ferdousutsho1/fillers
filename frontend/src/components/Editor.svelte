@@ -152,8 +152,11 @@
   .modal { background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow); max-height: 90vh; overflow: auto; }
   .modal :global(.panel) { padding: 28px 28px 24px; }
 
-  @media (max-width: 1100px) { .hide-sm { display: none; } }
-  @media (max-width: 900px) {
+  @media (max-width: 1100px) {
+    .hide-sm { display: none; }
+    .with-side .body { grid-template-columns: minmax(0, 1fr) 272px; }
+  }
+  @media (max-width: 760px) {
     .with-side .body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
     .side { border-left: 0; border-top: 1px solid var(--line); max-height: 45vh; }
     :global(:root) { --dock-h: 128px; }

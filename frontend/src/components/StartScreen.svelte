@@ -70,7 +70,7 @@
     </section>
 
     <section class="recents">
-      <div class="rh"><span class="eyebrow">Recent projects</span></div>
+      <div class="rh"><h2 class="label">Recent projects</h2></div>
       {#if loading}
         <p class="muted empty">Loading…</p>
       {:else if recents.length === 0}
@@ -145,7 +145,7 @@
   .proj:hover .name { color: var(--accent); }
   .name { font: 500 19px var(--font-read); transition: color 120ms; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { font-size: 11px; color: var(--muted); }
-  .path { font-size: 10.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .actions { display: flex; gap: 4px; flex: none; }
 
   @media (max-width: 900px) {

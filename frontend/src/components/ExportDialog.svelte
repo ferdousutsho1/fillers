@@ -45,14 +45,18 @@
   }
 
   const name = (f: string) => f.split(/[\\/]/).pop();
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') { e.stopPropagation(); onclose(); }
+  }
 </script>
 
+<svelte:window onkeydown={onKey} />
 <div class="bg" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}>
   <div class="dlg" role="dialog" aria-label="Export">
     <div class="head">
       <div>
-        <p class="eyebrow">Export</p>
-        <h2>Hand it to Resolve</h2>
+        <h2>Export</h2>
         <p class="muted mono small">Edited length {timecode(app.editedSamples / app.sampleRate)} · original {timecode(p.media.duration)}</p>
       </div>
       <button class="btn icon ghost" onclick={onclose} aria-label="Close"><Icon name="close" /></button>
@@ -153,7 +157,7 @@
   }
   .opt.on { border-color: var(--text); }
   .opt.off { opacity: 0.45; }
-  .opt > input { margin-top: 3px; accent-color: var(--accent); grid-row: span 3; }
+  .opt > input { margin-top: 3px; accent-color: var(--accent); grid-row: span 3; align-self: start; }
   .t { font-weight: 600; }
   .ext { font-size: 11px; color: var(--muted); font-weight: 400; }
   .d { font-size: 12.5px; color: var(--muted); }

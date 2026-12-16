@@ -26,7 +26,6 @@
 </script>
 
 <div class="panel">
-  <p class="eyebrow">{hasTranscript ? 'Re-transcribe' : 'Step 1'}</p>
   <h2>{hasTranscript ? 'Transcribe again' : 'Transcribe this recording'}</h2>
   <p class="muted">{app.project?.name} · {duration(app.project?.media.duration ?? 0)}</p>
 

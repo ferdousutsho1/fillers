@@ -11,7 +11,7 @@
         <span>{app.job.message || 'Working…'}</span>
         <button class="btn sm ghost" onclick={() => app.cancelJob()}>Cancel</button>
       </div>
-      <div class="bar"><div style="width:{Math.round(app.job.progress * 100)}%"></div></div>
+      <div class="bar"><div style="transform:scaleX({app.job.progress})"></div></div>
     </div>
   {/if}
   {#each app.toasts as t (t.id)}
@@ -30,8 +30,9 @@
 
 <style>
   .toasts {
-    position: fixed; right: 18px; bottom: calc(var(--dock-h) + 16px); z-index: 50;
-    display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none;
+    position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--dock-h) + 16px); z-index: 50;
+    display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none;
+    width: max-content; max-width: calc(100vw - 32px);
   }
   .toast {
     pointer-events: auto; min-width: 260px; max-width: 440px;
@@ -46,7 +47,7 @@
   .success .dot { background: var(--text); }
   .job .row span:nth-child(2) { flex: 1; }
   .bar { height: 2px; background: var(--line); margin-top: 9px; border-radius: 2px; overflow: hidden; }
-  .bar div { height: 100%; background: var(--accent); transition: width 400ms var(--ease); }
+  .bar div { height: 100%; width: 100%; background: var(--accent); transform-origin: left; transition: transform 400ms var(--ease); }
   .spinner {
     width: 12px; height: 12px; border-radius: 50%; flex: none;
     border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.8s linear infinite;

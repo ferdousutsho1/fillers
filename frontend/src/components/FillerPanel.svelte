@@ -51,7 +51,7 @@
 
 <aside class="fp">
   <div class="head">
-    <span class="eyebrow">Filler words</span>
+    <h2 class="label">Filler words</h2>
     <button class="btn icon sm ghost" aria-label="Close" onclick={() => (editor.fillerOpen = false)}><Icon name="close" size={14} /></button>
   </div>
 
