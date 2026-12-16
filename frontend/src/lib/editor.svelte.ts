@@ -1,4 +1,5 @@
 import { app } from './app.svelte';
+import { clampDock, loadDock, saveDock } from './timeline/dock';
 import type { CutStyle } from './types';
 
 export interface Match { category: string; first: number; last: number }
@@ -21,6 +22,14 @@ class EditorState {
   matchIndex = $state(-1);
   /** Word index requested to scroll into view (bumped object so repeated requests fire). */
   scrollTo = $state<{ index: number } | null>(null);
+
+  /** Timeline height in px (top-border drag or Shift+scroll), remembered between sessions. */
+  dockHeight = $state(loadDock(localStorage, window.innerHeight));
+
+  setDockHeight(h: number) {
+    this.dockHeight = clampDock(h, window.innerHeight);
+    saveDock(localStorage, this.dockHeight);
+  }
 
   selection = $state<Selection | null>(null);
   /** Where the current selection was made (the other view follows it). */

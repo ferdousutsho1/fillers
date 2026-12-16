@@ -95,6 +95,8 @@ export interface AppConfig {
   elevenlabs_model_id: string;
   port: number;
   padding_ms: number;
+  gap_ms: number;
+  crossfade_ms: number;
   default_fps: number;
   words_per_caption: number;
   max_chars_per_line: number;

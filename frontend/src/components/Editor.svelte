@@ -13,7 +13,7 @@
   import Transcript from './Transcript.svelte';
   import Transport from './Transport.svelte';
   import VideoView from './VideoView.svelte';
-  import Waveform from './Waveform.svelte';
+  import Timeline from './Timeline.svelte';
 
   let transcriptRef = $state<ReturnType<typeof Transcript> | null>(null);
   let showExport = $state(false);
@@ -29,6 +29,21 @@
   onDestroy(() => player.detach());
 
   $effect(() => { void app.project?.id; editor.reset(); });
+
+  // Timeline height: drag its top border (or Shift+scroll over it). Toasts sit above it via --dock-h.
+  $effect(() => { document.documentElement.style.setProperty('--dock-h', `${editor.dockHeight}px`); });
+  let resizing: { y: number; h: number } | null = null;
+  function resizeDown(e: PointerEvent) {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    resizing = { y: e.clientY, h: editor.dockHeight };
+  }
+  function resizeMove(e: PointerEvent) {
+    if (resizing) editor.setDockHeight(resizing.h + (resizing.y - e.clientY));
+  }
+  function resizeKey(e: KeyboardEvent) {
+    if (e.key === 'ArrowUp') { e.preventDefault(); editor.setDockHeight(editor.dockHeight + 16); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); editor.setDockHeight(editor.dockHeight - 16); }
+  }
 
   function typing(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
@@ -112,7 +127,12 @@
   </main>
 
   <footer class="dock">
-    <div class="wave"><Waveform /></div>
+    <!-- A focusable separator is the WAI-ARIA window-splitter pattern (drag or arrow keys). -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div class="resize" role="separator" aria-orientation="horizontal" aria-label="Resize the timeline"
+      aria-valuenow={editor.dockHeight} aria-valuemin={90} aria-valuemax={Math.round(window.innerHeight * 0.6)} tabindex="0" title="Drag to resize the timeline"
+      onpointerdown={resizeDown} onpointermove={resizeMove} onpointerup={() => (resizing = null)} onkeydown={resizeKey}></div>
+    <div class="wave"><Timeline /></div>
     <Transport />
   </footer>
 </div>
@@ -145,7 +165,9 @@
   .video { padding: 14px 16px 6px; }
   .fill { flex: 1; min-height: 0; }
 
-  .dock { display: grid; grid-template-rows: 1fr auto; min-height: 0; }
+  .dock { position: relative; display: grid; grid-template-rows: 1fr auto; min-height: 0; border-top: 1px solid var(--line); }
+  .resize { position: absolute; left: 0; right: 0; top: -4px; height: 8px; z-index: 5; cursor: ns-resize; }
+  .resize:hover, .resize:focus-visible { background: linear-gradient(to bottom, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); outline: none; }
   .wave { min-height: 0; }
 
   .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 40; display: grid; place-items: center; padding: 20px; }
@@ -159,6 +181,5 @@
   @media (max-width: 760px) {
     .with-side .body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
     .side { border-left: 0; border-top: 1px solid var(--line); max-height: 45vh; }
-    :global(:root) { --dock-h: 128px; }
   }
 </style>
