@@ -46,7 +46,7 @@ class ModelSpec(BaseModel):
     initial_prompt: str | None = None
 
 
-_CW_NOTES = ("Verbatim: keeps um/uh, stutters and sounds like [laughter]. "
+_CW_NOTES = ("Writes down every um, uh, stumble and sound like laughter, so you can cut them. "
              "Non-commercial licence (fine for personal use).")
 
 CATALOG: list[ModelSpec] = [
