@@ -1,6 +1,6 @@
 import type { Seg } from '../timeline/map';
 import type { Range } from '../types';
-import { nextKept, planSchedule, sourceAt, toSegs, type Entry } from './schedule';
+import { fadeTimes, nextKept, planSchedule, sourceAt, toSegs, type Entry } from './schedule';
 
 const CHUNK_SECONDS = 10;
 const LOOKAHEAD_SECONDS = 25; // keep this much decoded audio ahead; older buffers are released
@@ -184,12 +184,9 @@ export class PlaybackEngine {
       const g = ctx.createGain();
       g.connect(this.gain!);
       out = g;
-      if (e.fadeIn) g.gain.setValueCurveAtTime(fadeCurve(e.fadeIn, true), when, e.fadeIn / sr);
-      if (e.fadeOut) {
-        const end = this.t0 + (e.outStart + e.srcEnd - e.srcStart) / sr; // the join, in context time
-        const n = e.fadeOut;
-        g.gain.setValueCurveAtTime(fadeCurve(n, false), end - (n - Math.floor(n / 2)) / sr, n / sr);
-      }
+      const f = fadeTimes(e, this.t0, sr);
+      if (f.in) g.gain.setValueCurveAtTime(fadeCurve(e.fadeIn, true), f.in.start, f.in.duration);
+      if (f.out) g.gain.setValueCurveAtTime(fadeCurve(e.fadeOut, false), f.out.start, f.out.duration);
     }
     src.connect(out);
     src.start(Math.max(when, ctx.currentTime));

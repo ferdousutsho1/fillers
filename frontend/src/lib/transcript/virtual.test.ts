@@ -75,3 +75,16 @@ describe('wordNear', () => {
     expect(wordNear(ws, new Set(), 999, sr)).toBe(3);
   });
 });
+
+describe('wordNear in edited time', () => {
+  const W = (i: number, start: number, end: number) => ({ id: i, text: `w${i}`, start, end, speaker: null, kind: 'word', corrected: null }) as Word;
+  // sr 1000: B 0-1 s, a kept 0.8 s pause, a cut [1.8 s, 3.8 s), then C at 3.83 s.
+  const ws = [W(0, 0, 1), W(1, 3.83, 4.2)];
+  const toEdited = (src: number) => (src < 1800 ? src : src >= 3800 ? src - 2000 : 1800);
+
+  it('measures the pause as the timeline shows it, not as the source has it', () => {
+    // 5 ms before the cut marker: on screen C is 35 ms away, B is 795 ms away
+    expect(wordNear(ws, new Set(), 1795, 1000, toEdited)).toBe(1);
+    expect(wordNear(ws, new Set(), 1795, 1000)).toBe(0); // in source time B is nearer
+  });
+});

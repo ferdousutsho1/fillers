@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextKept, planSchedule, sourceAt } from './schedule';
+import { fadeTimes, nextKept, planSchedule, sourceAt } from './schedule';
 import type { Range } from '../types';
 
 const R: Range[] = [[0, 100], [200, 300], [500, 1000]];
@@ -83,5 +83,30 @@ describe('planSchedule with cut styles', () => {
 
   it('nextKept treats a muted segment as playable', () => {
     expect(nextKept([seg(0, 100), seg(100, 150, { muted: true }), seg(300, 400)], 120)).toBe(120);
+  });
+});
+
+describe('fadeTimes', () => {
+  it('a short piece between two crossfades never gets overlapping fade curves', () => {
+    const sr = 48000;
+    let seed = 1;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let k = 0; k < 5000; k++) {
+      const len = 2 + Math.floor(rnd() * 960);
+      const entry = { srcStart: 0, srcEnd: len, outStart: Math.floor(rnd() * 1e7), muted: false,
+        fadeIn: len, fadeOut: len, leadIn: len - Math.floor(len / 2), tailOut: Math.floor(len / 2) };
+      const t0 = rnd() * 1000;
+      const f = fadeTimes(entry, t0, sr);
+      expect(f.out!.start).toBeGreaterThan(f.in!.start + f.in!.duration);
+      expect(f.out!.duration).toBeGreaterThan(0);
+    }
+  });
+
+  it('normal fades keep their exact times', () => {
+    const e = { srcStart: 0, srcEnd: 48000, outStart: 48000, muted: false, fadeIn: 960, fadeOut: 960, leadIn: 480, tailOut: 480 };
+    const f = fadeTimes(e, 10, 48000);
+    expect(f.in!.start).toBeCloseTo(10 + (48000 - 480) / 48000, 9);
+    expect(f.in!.duration).toBeCloseTo(960 / 48000, 9);
+    expect(f.out!.start).toBeCloseTo(10 + (96000 - 480) / 48000, 9);
   });
 });

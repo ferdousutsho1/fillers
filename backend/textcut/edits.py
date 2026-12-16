@@ -317,10 +317,16 @@ def snap_plan(plan: list[PlanSeg], sr: int, fps: float, total: int) -> list[Plan
                    + [min(total, round(math.ceil(bounds[-1] / spf - 1e-9) * spf))])
         for seg, s, e in zip(run, snapped, snapped[1:]):
             if out and s <= out[-1][1]:
-                s = out[-1][1]
-                if seg.muted == out[-1][2]:
-                    out[-1][1] = max(out[-1][1], e)
-                    continue
+                if out[-1][2] and not seg.muted:
+                    # Kept audio wins over a muted piece before it: trim the muted end, never mute speech.
+                    out[-1][1] = max(out[-1][0], s)
+                    if out[-1][1] <= out[-1][0]:
+                        out.pop()
+                else:
+                    s = out[-1][1]
+                    if seg.muted == out[-1][2]:
+                        out[-1][1] = max(out[-1][1], e)
+                        continue
             if e > s:
                 out.append([s, e, seg.muted])
     return [PlanSeg(s, e, m) for s, e, m in out if e > s]

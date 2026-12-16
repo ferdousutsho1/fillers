@@ -90,3 +90,18 @@ export function cutMarkers(segs: Seg[], total: number): CutMarker[] {
   if (prevEnd < total) out.push({ style: 'plain', start: prevEnd, end: total, out: t, outEnd: t });
   return out;
 }
+
+export const MARKER_HIT_PX = 6;
+
+/** The marker under a pointer, only in the ruler (the word strip below it belongs to the words). */
+export function markerAt(markers: CutMarker[], x: number, y: number, xOf: (u: number) => number,
+  rulerH: number): CutMarker | null {
+  if (y >= rulerH) return null;
+  let best: CutMarker | null = null, bestD = Infinity;
+  for (const m of markers) {
+    const a = xOf(m.out), b = xOf(m.outEnd);
+    const d = x >= a && x <= b ? 0 : Math.min(Math.abs(x - a), Math.abs(x - b));
+    if (d <= MARKER_HIT_PX && d < bestD) { best = m; bestD = d; }
+  }
+  return best;
+}

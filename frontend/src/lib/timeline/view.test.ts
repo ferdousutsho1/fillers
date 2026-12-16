@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Word } from '../types';
 import { TimeMap, type Seg } from './map';
-import { cutMarkers, pan, wordBoxes, zoomAround } from './view';
+import { cutMarkers, markerAt, pan, wordBoxes, zoomAround } from './view';
 
 const seg = (start: number, end: number, o: Partial<Seg> = {}): Seg => ({ start, end, muted: false, fadeIn: 0, fadeOut: 0, ...o });
 const W = (id: number, start: number, end: number): Word =>
@@ -67,5 +67,20 @@ describe('cutMarkers', () => {
 
   it('a cut at the very start gets a marker at 0', () => {
     expect(cutMarkers([seg(50, 100)], 100).map((x) => [x.style, x.start, x.end, x.out])).toEqual([['plain', 0, 50, 0]]);
+  });
+});
+
+describe('markerAt', () => {
+  const ms = cutMarkers([seg(0, 100), seg(200, 300), seg(300, 350, { muted: true }), seg(350, 400)], 400);
+  const xOf = (u: number) => u; // 1 px per sample for the test
+
+  it('hits a marker only in the ruler, within the hit distance', () => {
+    expect(markerAt(ms, 103, 5, xOf, 16)?.start).toBe(100);
+    expect(markerAt(ms, 103, 25, xOf, 16)).toBeNull(); // the word strip belongs to words
+    expect(markerAt(ms, 120, 5, xOf, 16)).toBeNull();
+  });
+
+  it('a muted band is hit anywhere across it in the ruler', () => {
+    expect(markerAt(ms, 225, 5, xOf, 16)?.style).toBe('silence');
   });
 });

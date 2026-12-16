@@ -83,12 +83,20 @@ export function wordAt(words: Word[], sample: number, sr: number): number {
   return ans;
 }
 
-/** Nearest word to a source sample that isn't deleted: the word containing it, else the closest edge. -1 if none. */
-export function wordNear(words: Word[], deleted: Set<number>, sample: number, sr: number): number {
+/**
+ * Nearest word to a source sample that isn't deleted: the word containing it, else the closest edge. -1 if
+ * none. `toAxis` maps source samples to the timeline's axis (edited time), so "nearest" means nearest on
+ * screen: a long cut between two words doesn't make the word after it look far away.
+ */
+export function wordNear(words: Word[], deleted: Set<number>, sample: number, sr: number,
+  toAxis: (src: number) => number = (x) => x): number {
   if (!words.length) return -1;
-  const t = sample / sr;
+  const u = toAxis(sample);
   const i = Math.max(0, wordAt(words, sample, sr));
-  const dist = (k: number) => (t < words[k].start ? words[k].start - t : t > words[k].end ? t - words[k].end : 0);
+  const dist = (k: number) => {
+    const a = toAxis(Math.round(words[k].start * sr)), b = toAxis(Math.round(words[k].end * sr));
+    return u < a ? a - u : u > b ? u - b : 0;
+  };
   let left = i;
   while (left >= 0 && deleted.has(left)) left--;
   let right = i + 1;

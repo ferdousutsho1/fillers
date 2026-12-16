@@ -4,6 +4,7 @@
   import { app } from '../lib/app.svelte';
   import { editor } from '../lib/editor.svelte';
   import { player } from '../lib/playback/player.svelte';
+  import { domSelectionAction } from '../lib/transcript/selection';
   import { buildParagraphs, deletedWords, prefixSums, visibleParagraphs, wordAt } from '../lib/transcript/virtual';
   import type { Word } from '../lib/types';
 
@@ -118,10 +119,13 @@
   function onSelectionChange() {
     if (settingDom || !content) return;
     const sel = window.getSelection();
-    if (sel && sel.rangeCount && !sel.isCollapsed && content.contains(sel.anchorNode)) {
+    const action = domSelectionAction({
+      hasRange: !!sel && sel.rangeCount > 0, collapsed: !sel || sel.isCollapsed, inside: !!sel && content.contains(sel.anchorNode),
+    }, editor.selection, editor.selectionSource);
+    if (action === 'select') {
       const r = selectedWords();
       if (r) editor.selectWords(r[0], r[1], 'transcript');
-    } else if (editor.selectionSource === 'transcript' && editor.selection?.kind === 'words') {
+    } else if (action === 'clear') {
       editor.clearSelection();
     }
   }

@@ -321,3 +321,25 @@ def test_fcpxml_crossfade_written_plain(tone_wav, tmp_path):
     root = ET.parse(out).getroot()
     assert len(_clips(root)) == 2
     assert root.find(".//transition") is None and root.find(".//adjust-volume") is None
+
+
+def test_snap_plan_gap_never_mutes_kept_audio():
+    # A 55 ms gap over a 3000-sample cut: the kept audio from 51000 must start on or before 51000,
+    # with the muted clip trimmed to meet it (the review's case: it used to start at 51840).
+    from textcut.edits import snap_plan
+    plan = [PlanSeg(0, 48000), PlanSeg(48000, 50640, muted=True), PlanSeg(51000, 100000)]
+    snapped = snap_plan(plan, SR, 25.0, 144000)
+    kept_after = [s for s in snapped if not s.muted and s.end > 51000][0]
+    assert kept_after.start <= 51000
+    muted = [s for s in snapped if s.muted]
+    assert muted and muted[0].end == kept_after.start
+
+
+def test_snap_plan_tiny_gap_between_kept_pieces_merges_cleanly():
+    from textcut.edits import snap_plan
+    # a 1-sample muted gap swallowed by snapping: the two kept pieces must not overlap
+    plan = [PlanSeg(0, 48000), PlanSeg(48000, 48001, muted=True), PlanSeg(48500, 100000)]
+    snapped = snap_plan(plan, SR, 25.0, 144000)
+    for a, b in zip(snapped, snapped[1:]):
+        assert a.end <= b.start
+    assert all(s.end > s.start for s in snapped)

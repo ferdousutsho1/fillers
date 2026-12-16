@@ -5,7 +5,7 @@
   import { editor } from '../lib/editor.svelte';
   import { timecode } from '../lib/format';
   import { player } from '../lib/playback/player.svelte';
-  import { cutMarkers, pan, wordBoxes, zoomAround, type CutMarker, type View } from '../lib/timeline/view';
+  import { cutMarkers, markerAt, pan, wordBoxes, zoomAround, type CutMarker, type View } from '../lib/timeline/view';
   import { deletedWords, wordNear } from '../lib/transcript/virtual';
   import type { Cut } from '../lib/types';
   import CutStylePopover from './CutStylePopover.svelte';
@@ -335,16 +335,8 @@
     return best;
   }
 
-  function hitMarker(x: number, y: number): CutMarker | null {
-    if (y >= WAVE_TOP) return null;
-    let best: CutMarker | null = null, bestD = Infinity;
-    for (const m of markers) {
-      const a = xOf(m.out), b = xOf(m.outEnd);
-      const d = x >= a && x <= b ? 0 : Math.min(Math.abs(x - a), Math.abs(x - b));
-      if (d <= HIT_PX && d < bestD) { best = m; bestD = d; }
-    }
-    return best;
-  }
+  // Markers are grabbed in the ruler only; the word strip and waveform belong to words and ranges.
+  const hitMarker = (x: number, y: number): CutMarker | null => markerAt(markers, x, y, xOf, RULER);
 
   let hover = $state<'edge' | 'marker' | null>(null);
   let hoverTime = $state<string | null>(null);
@@ -378,7 +370,7 @@
   }
 
   function wordAtX(x: number): number {
-    return wordNear(words, edited ? deleted : new Set(), clampSrc(sourceOf(uOf(x))), sr);
+    return wordNear(words, edited ? deleted : new Set(), clampSrc(sourceOf(uOf(x))), sr, axisOf);
   }
 
   function onMove(e: PointerEvent) {

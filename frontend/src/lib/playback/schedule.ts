@@ -76,3 +76,27 @@ export function editedPosition(plan: (Seg | Range)[], sample: number): number {
   }
   return acc;
 }
+
+export interface FadeTimes {
+  in?: { start: number; duration: number }; // AudioContext seconds
+  out?: { start: number; duration: number };
+}
+
+/**
+ * When an entry's crossfade curves run on the AudioContext clock (t0 = when outStart 0 plays).
+ * A short piece between two crossfades can have its fade-in end exactly where its fade-out starts;
+ * Web Audio rejects curves that touch or overlap, so the fade-out then starts a hair later (keeping
+ * its end), which is inaudible.
+ */
+export function fadeTimes(e: Entry, t0: number, sr: number): FadeTimes {
+  const f: FadeTimes = {};
+  if (e.fadeIn) f.in = { start: t0 + (e.outStart - e.leadIn) / sr, duration: e.fadeIn / sr };
+  if (e.fadeOut) {
+    const join = t0 + (e.outStart + e.srcEnd - e.srcStart) / sr;
+    let start = join - (e.fadeOut - Math.floor(e.fadeOut / 2)) / sr;
+    const end = start + e.fadeOut / sr;
+    if (f.in) start = Math.max(start, f.in.start + f.in.duration + 1e-6);
+    f.out = { start, duration: Math.max(1e-6, end - start) };
+  }
+  return f;
+}
