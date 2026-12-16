@@ -118,3 +118,16 @@ def test_edited_peaks_skip_cut_audio(tone_wav):
     pk = media.edited_peaks(tone_wav, plan, 0, 2000, 2)
     assert pk[0] == media.peaks(tone_wav, 0, 1000, 1)[0]
     assert pk[1] == media.peaks(tone_wav, 100000, 101000, 1)[0]
+
+
+def test_peaks_match_a_naive_min_max(tmp_path):
+    import numpy as np
+    rng = np.random.default_rng(7)
+    data = rng.uniform(-1, 1, size=(10007, 2)).astype("float32")
+    path = tmp_path / "r.wav"
+    sf.write(str(path), data, 48000, subtype="FLOAT")
+    mono = data.mean(axis=1)
+    edges = np.linspace(123, 9900, 38).astype(np.int64)
+    expect = [(float(mono[a:b].min()), float(mono[a:b].max())) for a, b in zip(edges, edges[1:])]
+    got = media.peaks(path, 123, 9900, 37)
+    assert np.allclose(got, expect, atol=1e-6)

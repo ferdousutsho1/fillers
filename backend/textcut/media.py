@@ -112,6 +112,23 @@ def ensure_preview(project_dir: Path, info: MediaInfo) -> Path | None:
          "-movflags", "+faststart", str(tmp)]))
 
 
+def _accumulate(data: np.ndarray, pos: int, edges: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> None:
+    """Fold a block of mono samples at positions [pos, pos + len) into per-bucket min/max.
+
+    Splits the block at bucket edges and reduces each piece with reduceat (one pass, no per-sample
+    Python or ufunc.at work), which is what keeps a whole 90-minute waveform fast."""
+    n = len(data)
+    if n == 0:
+        return
+    buckets = len(lo)
+    inner = edges[(edges > pos) & (edges < pos + n)] - pos
+    starts = np.concatenate(([0], inner)).astype(np.int64)
+    first = int(np.searchsorted(edges, pos, side="right") - 1)
+    ids = np.clip(first + np.arange(len(starts)), 0, buckets - 1)
+    np.minimum.at(lo, ids, np.minimum.reduceat(data, starts))
+    np.maximum.at(hi, ids, np.maximum.reduceat(data, starts))
+
+
 def edited_peaks(wav: Path, plan, out_start: int, out_end: int, buckets: int) -> list[tuple[float, float]]:
     """Min/max per bucket over output time [out_start, out_end) of an output plan (edits.PlanSeg list).
     Cut audio is skipped; muted parts stay (0, 0)."""
@@ -140,10 +157,7 @@ def edited_peaks(wav: Path, plan, out_start: int, out_end: int, buckets: int) ->
                 data = f.read(m, dtype="float32", always_2d=True).mean(axis=1)
                 if len(data) == 0:
                     break
-                idx = np.clip(np.searchsorted(edges, np.arange(pos, pos + len(data)), side="right") - 1,
-                              0, buckets - 1)
-                np.minimum.at(lo, idx, data)
-                np.maximum.at(hi, idx, data)
+                _accumulate(data, pos, edges, lo, hi)
                 pos += len(data)
     lo[np.isinf(lo)] = 0.0
     hi[np.isinf(hi)] = 0.0
@@ -172,10 +186,7 @@ def peaks(wav: Path, start: int, end: int, buckets: int) -> list[tuple[float, fl
             data = f.read(m, dtype="float32", always_2d=True).mean(axis=1)
             if len(data) == 0:
                 break
-            idx = np.searchsorted(edges, np.arange(pos, pos + len(data)), side="right") - 1
-            idx = np.clip(idx, 0, buckets - 1)
-            np.minimum.at(lo, idx, data)
-            np.maximum.at(hi, idx, data)
+            _accumulate(data, pos, edges, lo, hi)
             pos += len(data)
         lo[np.isinf(lo)] = 0.0
         hi[np.isinf(hi)] = 0.0
