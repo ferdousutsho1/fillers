@@ -471,7 +471,6 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         sr = p.media.sample_rate
         fps = body.fps or p.media.fps or S.cfg.default_fps
         plan = E.output_plan(p.edits, p.media.total_samples, sr)
-        ranges = E.unmuted_ranges(plan)
         out_dir = Path(body.out_dir) if body.out_dir else Path(p.media.path).parent
         out_dir.mkdir(parents=True, exist_ok=True)
         base = out_dir / f"{p.name} - Fillers Removed"
@@ -481,7 +480,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         if body.wav:
             files.append(render_plan(S.working_wav(p), plan, base.with_suffix(".wav")))
         if body.fcpxml:
-            files.append(fcpxml_mod.write_fcpxml(p, ranges, body.fcpxml_mode, fps, base.with_suffix(".fcpxml")))
+            files.append(fcpxml_mod.write_fcpxml(p, plan, body.fcpxml_mode, fps, base.with_suffix(".fcpxml")))
         if body.srt:
             srt_plan = plan
             if body.srt_timing == "timeline" and body.fcpxml_mode == "snapped":

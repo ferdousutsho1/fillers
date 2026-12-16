@@ -43,3 +43,10 @@ Tested in Resolve 21.1 with a 10 s 25 fps test video, three spine `asset-clip`s,
 - **B: `srcEnable="video"` on the spine clip.** Ignored: the middle clip still imported with audio at 0 dB.
 
 Decision: muted segments in the frame-snapped export are written as clips with `adjust-volume -96dB`.
+
+### Audio-only check from the real exporter (Task 7)
+
+`write_fcpxml` on the 5:13 sample WAV with a silence (10.0–10.5 s), a 200 ms gap (20.0 s), a 20 ms crossfade
+(30.0–30.6 s) and a plain cut (40–41 s), frame-snapped at 25 fps, imported into Resolve 21.1:
+audio items `[0–250] 0 dB, [250–262] −96 dB, [262–500] 0 dB, [500–505] −96 dB, [505–730], [730–965],
+[965–7767] 0 dB`; timeline length 7767 frames, matching `snap_plan`. Crossfade arrives as a plain cut.

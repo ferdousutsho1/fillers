@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.10">
+  <resources>
+    <format id="r1" name="Fillers 1920x1080 25" frameDuration="100/2500s" width="1920" height="1080" />
+    <asset id="r2" name="tone" start="0s" duration="144000/48000s" hasAudio="1" hasVideo="0" format="r1" audioSources="1" audioChannels="1" audioRate="48000">
+      <media-rep kind="original-media" src="MEDIA" />
+    </asset>
+  </resources>
+  <library>
+    <event name="Fillers">
+      <project name="golden">
+        <sequence format="r1" tcStart="0s" tcFormat="NDF" audioLayout="mono" audioRate="48k" duration="7400/2500s">
+          <spine>
+            <asset-clip ref="r2" name="tone" offset="0s" start="0s" duration="2500/2500s" tcFormat="NDF" />
+            <asset-clip ref="r2" name="tone" offset="2500/2500s" start="2600/2500s" duration="4900/2500s" tcFormat="NDF" />
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>

@@ -6,7 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
-from ..edits import frame_segments, samples_per_frame, snap_ranges
+from ..edits import as_plan, frame_segments, samples_per_frame, snap_plan, unmuted_ranges
 from ..models import Project
 
 # Set by the Resolve precision test (Task 5). When False the UI hides "Precise".
@@ -46,7 +46,15 @@ def _frac(t: Fraction) -> str:
     return f"{t.numerator}/{t.denominator}s" if t else "0s"
 
 
-def write_fcpxml(project: Project, ranges: list[tuple[int, int]], mode: Mode, fps: float, out: Path) -> Path:
+MUTED_VOLUME = "-96dB"  # Resolve 21.1 imports this as the clip's volume (tested)
+
+
+def write_fcpxml(project: Project, plan, mode: Mode, fps: float, out: Path) -> Path:
+    """`plan` is an output plan or plain kept ranges. The frame-snapped timeline keeps muted parts as
+    clips with their volume at -96 dB and writes crossfades as plain cuts; the precise modes write only
+    what is heard."""
+    plan = as_plan(plan)
+    ranges = unmuted_ranges(plan)
     info = project.media
     sr = info.sample_rate
     fd = FrameDuration(fps)
@@ -75,17 +83,19 @@ def write_fcpxml(project: Project, ranges: list[tuple[int, int]], mode: Mode, fp
     name = Path(info.path).stem
 
     if mode == "snapped":
-        snapped = snap_ranges(ranges, sr, fps, total=info.total_samples)
         out_f = 0
-        for s, e in snapped:
+        for seg in snap_plan(plan, sr, fps, total=info.total_samples):
+            s, e = seg.start, seg.end
             fs, fe = round(s / spf), round(e / spf)
             if e >= info.total_samples:
                 fe = max(fe, fs + 1)
             n = fe - fs
             if n <= 0:
                 continue
-            ET.SubElement(spine, "asset-clip", ref="r2", name=name, offset=_frames(out_f, fd),
-                          start=_frames(fs, fd), duration=_frames(n, fd), tcFormat="NDF")
+            clip = ET.SubElement(spine, "asset-clip", ref="r2", name=name, offset=_frames(out_f, fd),
+                                 start=_frames(fs, fd), duration=_frames(n, fd), tcFormat="NDF")
+            if seg.muted:
+                ET.SubElement(clip, "adjust-volume", amount=MUTED_VOLUME)
             out_f += n
         seq.set("duration", _frames(out_f, fd))
     elif not info.has_video:

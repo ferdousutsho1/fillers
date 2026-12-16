@@ -275,3 +275,49 @@ def test_snap_plan_shared_boundaries():
         assert a.end == b.start  # still contiguous
     assert all(s.start % spf == 0 for s in snapped)
     assert snapped[0].start == 0 and snapped[-1].end == 53 * spf  # outer edges round outward
+
+
+# ---------- FCPXML from the output plan ----------
+
+def _mono_tone(tmp_path):
+    import subprocess
+    p = tmp_path / "tone.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
+                    "-c:a", "pcm_s16le", str(p)], check=True)
+    return p
+
+
+def _golden_project(path):
+    return Project(id="x", name="golden", media=media.probe(path), created=datetime(2026, 1, 1),
+                   modified=datetime(2026, 1, 1))
+
+
+def test_fcpxml_plain_plan_unchanged(tmp_path):
+    p = _golden_project(_mono_tone(tmp_path))
+    plan = [PlanSeg(1000, 47000), PlanSeg(50000, 120000), PlanSeg(121000, 144000)]
+    out = fcpxml.write_fcpxml(p, plan, "snapped", 25.0, tmp_path / "g.fcpxml")
+    got = re.sub(r'src="[^"]*"', 'src="MEDIA"', out.read_text(encoding="utf-8"))
+    golden = (Path(__file__).parent / "data" / "fcpxml_plain_snapped_golden.fcpxml").read_text(encoding="utf-8")
+    assert got == golden
+
+
+def test_fcpxml_silence_clip_has_adjust_volume(tone_wav, tmp_path):
+    from textcut.edits import plan_length, snap_plan
+    p = project_for(tone_wav)
+    plan = [PlanSeg(0, 48000), PlanSeg(48000, 72000, muted=True), PlanSeg(72000, 144000)]
+    out = fcpxml.write_fcpxml(p, plan, "snapped", 25.0, tmp_path / "s.fcpxml")
+    clips = _clips(ET.parse(out).getroot())
+    vols = [c.find("adjust-volume") for c in clips]
+    assert [v is not None for v in vols] == [False, True, False]
+    assert vols[1].get("amount") == "-96dB"
+    frames = sum(Fraction(c.get("duration").rstrip("s")) for c in clips) / Fraction(100, 2500)
+    assert frames == plan_length(snap_plan(plan, 48000, 25.0, 144000)) / 1920
+
+
+def test_fcpxml_crossfade_written_plain(tone_wav, tmp_path):
+    p = project_for(tone_wav)
+    plan = [PlanSeg(0, 48000, fade_out=960), PlanSeg(72000, 144000, fade_in=960)]
+    out = fcpxml.write_fcpxml(p, plan, "snapped", 25.0, tmp_path / "x.fcpxml")
+    root = ET.parse(out).getroot()
+    assert len(_clips(root)) == 2
+    assert root.find(".//transition") is None and root.find(".//adjust-volume") is None
