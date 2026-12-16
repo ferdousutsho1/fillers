@@ -53,6 +53,8 @@ class AppConfig(BaseModel):
     elevenlabs_model_id: str = "scribe_v3"
     port: int = 8765
     padding_ms: int = 30
+    gap_ms: int = 250  # default length for "Gap" cuts
+    crossfade_ms: int = 20  # default length for "Crossfade" cuts
     default_fps: float = 25.0
     words_per_caption: int = 6
     max_chars_per_line: int = 42

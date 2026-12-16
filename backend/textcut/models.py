@@ -33,8 +33,12 @@ class Cut(BaseModel):
     id: str
     start: int
     end: int
-    origin: Literal["text", "filler", "trim"]
+    origin: Literal["text", "filler", "trim", "range"]
     word_ids: list[int] = Field(default_factory=list)
+    # How the cut sounds. Old projects have none of these and load as plain cuts.
+    style: Literal["plain", "silence", "gap", "crossfade"] = "plain"
+    style_ms: int | None = None  # gap or crossfade length
+    style_rev: int = 0  # when the style was set; the latest non-plain style wins in overlaps
 
 
 class EditState(BaseModel):

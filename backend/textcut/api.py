@@ -85,6 +85,8 @@ class ConfigUpdate(BaseModel):
     elevenlabs_api_key: str | None = None
     elevenlabs_model_id: str | None = None
     padding_ms: int | None = None
+    gap_ms: int | None = None
+    crossfade_ms: int | None = None
     default_fps: float | None = None
     words_per_caption: int | None = None
     max_chars_per_line: int | None = None

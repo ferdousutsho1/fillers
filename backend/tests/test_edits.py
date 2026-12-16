@@ -132,3 +132,12 @@ def test_keep_ranges_10k_cuts_fast():
     t = time.perf_counter()
     edits.keep_ranges(st, total)
     assert time.perf_counter() - t < 0.05
+
+
+def test_old_cut_json_loads_as_plain():
+    c = Cut.model_validate({"id": "a", "start": 0, "end": 10, "origin": "text"})
+    assert c.style == "plain" and c.style_ms is None and c.style_rev == 0
+
+
+def test_range_origin_allowed():
+    assert Cut(id="a", start=0, end=1, origin="range").origin == "range"

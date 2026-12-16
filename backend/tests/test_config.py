@@ -33,3 +33,11 @@ def test_corrupt_config_falls_back_to_defaults(tmp_path):
     cfg = load_config(path)
     assert isinstance(cfg, AppConfig)
     assert cfg.padding_ms == 30
+
+
+def test_config_cut_style_defaults(tmp_path):
+    assert AppConfig().gap_ms == 250 and AppConfig().crossfade_ms == 20
+    p = tmp_path / "old.json"
+    p.write_text(json.dumps({"padding_ms": 40}))
+    cfg = load_config(p)
+    assert cfg.gap_ms == 250 and cfg.crossfade_ms == 20 and cfg.padding_ms == 40
