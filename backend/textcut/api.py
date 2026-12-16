@@ -402,7 +402,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         ranges = E.keep_ranges(p.edits, p.media.total_samples)
         out_dir = Path(body.out_dir) if body.out_dir else Path(p.media.path).parent
         out_dir.mkdir(parents=True, exist_ok=True)
-        base = out_dir / f"{p.name} - Fillers"
+        base = out_dir / f"{p.name} - Fillers Removed"
         if (base.with_suffix(".wav").resolve() == Path(p.media.path).resolve()):
             raise HTTPException(400, "Export would overwrite the original media.")
         files = []

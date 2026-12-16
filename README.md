@@ -37,7 +37,7 @@ libraries), restart Fillers, then download a model on the **Models** page.
 - **Subtitles (.srt)** — from the corrected transcript, timed to the edit; words per caption (1 = word by word).
 - **Transcript (.txt)**.
 
-Exports go next to the original file as `<name> - Fillers.<ext>`. The original file is never modified.
+Exports go next to the original file as `<name> - Fillers Removed.<ext>`. The original file is never modified.
 
 ## Where things are kept
 
