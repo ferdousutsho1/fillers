@@ -25,6 +25,8 @@
   const total = $derived(app.totalSamples);
   const words = $derived(app.project?.transcript?.words ?? []);
   const deleted = $derived(deletedWords(words, app.keepRanges, sr));
+  // Plain word times for the draw loop (reading the reactive transcript 8,000 times a frame is slow).
+  const wordTimes = $derived(words.map((w) => ({ start: w.start, end: w.end })));
 
   /** Edited: the final edit laid end to end (default). Original: the whole recording, cuts shaded. */
   let mode = $state<'edited' | 'original'>('edited');
@@ -84,6 +86,7 @@
   // ---------- colours from the theme ----------
   let colors = { wave: '#888', cut: '#222', accent: '#f40', soft: 'rgba(255,74,28,.16)', head: '#fff', text: '#fff',
     muted: '#888', faint: '#555', line: '#222', strong: '#333', raised: '#141414', marker: 'rgba(255,196,0,.22)' };
+  let font = 'sans-serif'; // read once with the colours, not every frame (getComputedStyle can force a restyle)
   $effect(() => {
     void app.theme;
     requestAnimationFrame(() => {
@@ -92,6 +95,7 @@
       colors = { wave: v('--wave'), cut: v('--wave-cut'), accent: v('--accent'), soft: v('--accent-soft'),
         head: v('--playhead'), text: v('--text'), muted: v('--muted'), faint: v('--faint'), line: v('--line'),
         strong: v('--line-strong'), raised: v('--raised'), marker: v('--marker') };
+      font = v('--font-ui') || 'sans-serif';
       dirty();
     });
   });
@@ -106,7 +110,9 @@
     dirty();
   });
 
-  const xOf = (u: number) => ((u - view.start) / (view.end - view.start)) * cssW;
+  // Plain copies of the window during a frame (set at the top of draw), so hot loops don't read reactive state.
+  let vS = 0, vE = 1;
+  const xOf = (u: number) => ((u - vS) / (vE - vS)) * cssW;
   const uOf = (x: number) => view.start + (x / cssW) * (view.end - view.start);
 
   let drag: { cut: Cut; edge: 'start' | 'end'; value: number } | null = null; // Original view edge drag
@@ -123,6 +129,7 @@
     raf = 0;
     const c = canvas;
     if (!c) return;
+    vS = view.start; vE = view.end;
     const dpr = window.devicePixelRatio || 1;
     if (c.width !== Math.round(cssW * dpr) || c.height !== Math.round(cssH * dpr)) {
       c.width = Math.round(cssW * dpr); c.height = Math.round(cssH * dpr);
@@ -130,7 +137,6 @@
     const g = c.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, cssW, cssH);
-    const font = getComputedStyle(document.body).getPropertyValue('--font-ui') || 'sans-serif';
     const waveH = cssH - WAVE_TOP;
     const mid = WAVE_TOP + waveH / 2;
     const amp = waveH / 2 - 3;
@@ -205,56 +211,74 @@
     g.fillRect(0, WAVE_TOP - 1, cssW, 1);
 
     // word strip: every word as a box with its edges, text where it fits
-    const boxes = wordBoxes(words, deleted, edited ? map : null, view, cssW, sr);
+    const boxes = wordBoxes(wordTimes, deleted, edited ? map : null, { start: view.start, end: view.end }, cssW, sr);
     const selFirst = sel?.kind === 'words' ? sel.first : -1, selLast = sel?.kind === 'words' ? sel.last : -2;
     g.font = `11px ${font}`;
     g.textBaseline = 'middle';
     const y0 = RULER + 3, h = WORDS - 6;
+    // Batched into one path per colour: zoomed out there are thousands of boxes and markers per frame.
+    const del = deleted, und = editor.underlined; // plain locals, not reactive reads in the loop
+    const boxP = new Path2D(), selBoxP = new Path2D(), edgeP = new Path2D(), selEdgeP = new Path2D(), lineP = new Path2D();
+    const texts: { t: string; x: number; w: number; style: string }[] = [];
+    let lastX = -Infinity;
     for (const b of boxes) {
       const x0 = Math.max(-2, b.x0), x1 = Math.min(cssW + 2, b.x1);
       const w = Math.max(1, x1 - x0);
       const isSel = b.i >= selFirst && b.i <= selLast;
-      const isDel = deleted.has(b.i);
-      g.fillStyle = isSel ? colors.soft : colors.raised;
-      g.fillRect(x0, y0, w, h);
-      g.fillStyle = isSel ? colors.accent : colors.strong;
-      g.fillRect(x0, y0, 1, h); // word edges
-      g.fillRect(x0 + w - 1, y0, 1, h);
-      if (editor.underlined.has(b.i)) { g.fillStyle = colors.accent; g.fillRect(x0 + 2, y0 + h - 2, Math.max(1, w - 4), 1.5); }
+      // Zoomed far out many words share a pixel: draw one box per pixel column (selected words always).
+      if (w < 2 && x0 < lastX + 1 && !isSel) continue;
+      lastX = x0;
+      (isSel ? selBoxP : boxP).rect(x0, y0, w, h);
+      const ep = isSel ? selEdgeP : edgeP; // word edges
+      ep.rect(x0, y0, 1, h);
+      ep.rect(x0 + w - 1, y0, 1, h);
+      if (und.has(b.i)) lineP.rect(x0 + 2, y0 + h - 2, Math.max(1, w - 4), 1.5);
       if (w > 16) {
-        const t = words[b.i].corrected ?? words[b.i].text;
-        g.save();
-        g.beginPath(); g.rect(x0 + 3, y0, w - 6, h); g.clip();
-        g.fillStyle = isDel ? colors.faint : isSel ? colors.text : colors.muted;
-        g.fillText(t, x0 + 4, y0 + h / 2 + 0.5);
-        g.restore();
+        const word = words[b.i];
+        texts.push({ t: word.corrected ?? word.text, x: x0, w, style: del.has(b.i) ? colors.faint : isSel ? colors.text : colors.muted });
       }
     }
+    g.fillStyle = colors.raised; g.fill(boxP);
+    g.fillStyle = colors.soft; g.fill(selBoxP);
+    g.fillStyle = colors.strong; g.fill(edgeP);
+    g.fillStyle = colors.accent; g.fill(selEdgeP); g.fill(lineP);
+    for (const tx of texts) {
+      g.save();
+      g.beginPath(); g.rect(tx.x + 3, y0, tx.w - 6, h); g.clip();
+      g.fillStyle = tx.style;
+      g.fillText(tx.t, tx.x + 4, y0 + h / 2 + 0.5);
+      g.restore();
+    }
 
-    // cut markers (Edited view)
+    // cut markers (Edited view), batched too
+    const markP = new Path2D(), xfP = new Path2D();
+    const labels: { t: string; x: number }[] = [];
+    let lastM = -Infinity;
     for (const m of markers) {
       const x = xOf(m.out);
       if (x < -10 || x > cssW + 10) continue;
-      g.fillStyle = colors.accent;
       if (m.outEnd > m.out) {
         const b = xOf(m.outEnd);
-        g.fillRect(x, RULER - 3, Math.max(2, b - x), 3); // bracket over the muted band
-        g.fillRect(x, RULER - 3, 1, cssH - RULER + 3);
-        g.fillRect(b - 1, RULER - 3, 1, cssH - RULER + 3);
-        if (b - x > 34) {
-          g.font = `10px ${font}`; g.textBaseline = 'top'; g.fillStyle = colors.muted;
-          g.fillText(m.style === 'gap' ? 'gap' : 'silence', x + 4, WAVE_TOP + 3);
-        }
+        markP.rect(x, RULER - 3, Math.max(2, b - x), 3); // bracket over the muted band
+        markP.rect(x, RULER - 3, 1, cssH - RULER + 3);
+        markP.rect(b - 1, RULER - 3, 1, cssH - RULER + 3);
+        if (b - x > 34) labels.push({ t: m.style === 'gap' ? 'gap' : 'silence', x: x + 4 });
       } else {
-        g.fillRect(x - 0.75, RULER, 1.5, cssH - RULER);
-        g.beginPath(); // handle in the ruler
-        g.moveTo(x - 5, 0); g.lineTo(x + 5, 0); g.lineTo(x, 8); g.closePath(); g.fill();
+        if (x < lastM + 1) continue; // several joins in one pixel column: one is enough
+        lastM = x;
+        markP.rect(x - 0.75, RULER, 1.5, cssH - RULER);
+        markP.moveTo(x - 5, 0); markP.lineTo(x + 5, 0); markP.lineTo(x, 8); markP.closePath(); // handle in the ruler
         if (m.style === 'crossfade') {
-          g.strokeStyle = colors.accent; g.lineWidth = 1.5;
-          g.beginPath(); g.moveTo(x - 5, WAVE_TOP + 3); g.lineTo(x + 5, WAVE_TOP + 13);
-          g.moveTo(x + 5, WAVE_TOP + 3); g.lineTo(x - 5, WAVE_TOP + 13); g.stroke();
+          xfP.moveTo(x - 5, WAVE_TOP + 3); xfP.lineTo(x + 5, WAVE_TOP + 13);
+          xfP.moveTo(x + 5, WAVE_TOP + 3); xfP.lineTo(x - 5, WAVE_TOP + 13);
         }
       }
+    }
+    g.fillStyle = colors.accent; g.fill(markP);
+    g.strokeStyle = colors.accent; g.lineWidth = 1.5; g.stroke(xfP);
+    if (labels.length) {
+      g.font = `10px ${font}`; g.textBaseline = 'top'; g.fillStyle = colors.muted;
+      for (const l of labels) g.fillText(l.t, l.x, WAVE_TOP + 3);
     }
 
     // cut edges (Original view, draggable)
@@ -444,7 +468,7 @@
 
   onDestroy(() => { offTick(); cancelAnimationFrame(raf); clearTimeout(fetchTimer); });
 
-  const spanLabel = $derived(timecode((view.end - view.start) / sr, 1));
+  const spanLabel = $derived.by(() => { const secs = (view.end - view.start) / sr; return timecode(secs, secs < 600 ? 1 : 0); });
 </script>
 
 <div class="tl">
@@ -482,6 +506,6 @@
   .modes button.on { background: var(--hover); color: var(--text); }
   .zoom { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
   .minus { width: 11px; height: 1.7px; background: currentColor; border-radius: 1px; }
-  .fit { font-size: 10px; padding: 0 4px; }
+  .fit { font-size: 10px; padding: 0 4px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; justify-content: center; }
   .hover { font-size: 10px; color: var(--muted); text-align: center; }
 </style>

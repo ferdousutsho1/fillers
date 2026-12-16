@@ -20,15 +20,20 @@ export function pan(view: View, delta: number, length: number): View {
 
 export interface WordBox { i: number; x0: number; x1: number }
 
+/** Only the timing of a word is needed here; pass plain objects (not reactive proxies) in hot loops. */
+export type WordTime = Pick<Word, 'start' | 'end'>;
+
 /**
  * Word boxes in pixels. With a time map (Edited view) deleted words are left out and the rest sit at
  * their edited time; without one (Original view) every word sits at its source time.
  */
-export function wordBoxes(words: Word[], deleted: Set<number>, map: TimeMap | null, view: View,
+
+export function wordBoxes(words: WordTime[], deleted: Set<number>, map: TimeMap | null, view: View,
   width: number, sr: number): WordBox[] {
-  const span = view.end - view.start;
+  const vs = view.start, ve = view.end;
+  const span = ve - vs;
   if (span <= 0) return [];
-  const x = (u: number) => ((u - view.start) / span) * width;
+  const x = (u: number) => ((u - vs) / span) * width;
   const out: WordBox[] = [];
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
@@ -43,8 +48,8 @@ export function wordBoxes(words: Word[], deleted: Set<number>, map: TimeMap | nu
       a = s;
       b = e;
     }
-    if (b <= view.start) continue;
-    if (a >= view.end) {
+    if (b <= vs) continue;
+    if (a >= ve) {
       if (!map) break; // source order: nothing later is visible
       continue;
     }

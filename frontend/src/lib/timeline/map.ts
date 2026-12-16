@@ -18,10 +18,13 @@ export function parseSegments(raw: RawSeg[]): Seg[] {
 export class TimeMap {
   readonly offsets: number[]; // edited start of each segment
   readonly length: number;
+  readonly segs: Seg[];
 
-  constructor(readonly segs: Seg[]) {
+  constructor(segs: Seg[]) {
+    // Plain copies: lookups run thousands of times per frame and must not go through reactive proxies.
+    this.segs = segs.map((s) => ({ start: s.start, end: s.end, muted: s.muted, fadeIn: s.fadeIn, fadeOut: s.fadeOut }));
     let acc = 0;
-    this.offsets = segs.map((s) => {
+    this.offsets = this.segs.map((s) => {
       const o = acc;
       acc += s.end - s.start;
       return o;

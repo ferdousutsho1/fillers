@@ -145,7 +145,7 @@
 {/if}
 
 <style>
-  .editor { height: 100%; display: grid; grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) var(--dock-h); }
+  .editor { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) var(--dock-h); }
   .editor > :global(.find) { grid-row: 2; }
   .body { grid-row: 3; }
   .dock { grid-row: 4; }
@@ -165,7 +165,7 @@
   .video { padding: 14px 16px 6px; }
   .fill { flex: 1; min-height: 0; }
 
-  .dock { position: relative; display: grid; grid-template-rows: 1fr auto; min-height: 0; border-top: 1px solid var(--line); }
+  .dock { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto; min-height: 0; border-top: 1px solid var(--line); }
   .resize { position: absolute; left: 0; right: 0; top: -4px; height: 8px; z-index: 5; cursor: ns-resize; }
   .resize:hover, .resize:focus-visible { background: linear-gradient(to bottom, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); outline: none; }
   .wave { min-height: 0; }
