@@ -25,7 +25,7 @@ class Player {
       if (on) this.loop(); else this.sample = this.engine?.currentSample ?? 0;
     };
     this.engine.onError = (msg) => app.toast(msg, 'error', undefined, 8000);
-    this.engine.setRanges(app.keepRanges);
+    this.engine.setSegments(app.segments);
     this.sample = 0;
   }
 
@@ -38,7 +38,7 @@ class Player {
   }
 
   setRanges() {
-    this.engine?.setRanges(app.keepRanges);
+    this.engine?.setSegments(app.segments);
   }
 
   toggle() { this.engine?.toggle(); }

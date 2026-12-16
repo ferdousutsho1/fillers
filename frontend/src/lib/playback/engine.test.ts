@@ -22,7 +22,12 @@ class FakeCtx {
   constructor() { FakeCtx.last = this; }
   async resume() {}
   close() {}
-  createGain() { return { gain: { value: 1 }, connect() {} }; }
+  gains: { curves: [Float32Array, number, number][] }[] = [];
+  createGain() {
+    const g = { gain: { value: 1, curves: [] as [Float32Array, number, number][], setValueCurveAtTime(c: Float32Array, t: number, d: number) { g.gain.curves.push([c, t, d]); } }, connect() {} };
+    this.gains.push(g.gain);
+    return g;
+  }
   createBufferSource() { const s = new FakeSource(); this.sources.push(s); return s; }
   async decodeAudioData(buf: ArrayBuffer) { return { length: buf.byteLength }; }
 }
@@ -78,5 +83,52 @@ describe('PlaybackEngine', () => {
     expect(states[states.length - 1]).toBe(false);
     expect(errors.length).toBe(1);
     e.dispose();
+  });
+});
+
+describe('PlaybackEngine with cut styles', () => {
+  const seg = (start: number, end: number, o: Partial<{ muted: boolean; fadeIn: number; fadeOut: number }> = {}) =>
+    ({ start, end, muted: false, fadeIn: 0, fadeOut: 0, ...o });
+
+  it('never fetches muted audio', async () => {
+    const f = controlledFetch();
+    const e = new PlaybackEngine(SR, 3 * SR, f.fetch);
+    e.setSegments([seg(0, SR), seg(SR, 2 * SR, { muted: true }), seg(2 * SR, 3 * SR)]);
+    e.play(0);
+    await flush();
+    f.pending[0].resolve(new ArrayBuffer(8));
+    for (let k = 0; k < 6; k++) await flush();
+    expect(f.pending.map((p) => p.start)).toEqual([0, 2 * SR]);
+  });
+
+  it('a crossfaded entry fetches its lead-in and starts that much early with a fade curve', async () => {
+    const f = controlledFetch();
+    const e = new PlaybackEngine(SR, 3 * SR, f.fetch);
+    e.setSegments([seg(0, SR, { fadeOut: 100 }), seg(2 * SR, 3 * SR, { fadeIn: 100 })]);
+    e.play(0);
+    await flush();
+    f.pending[0].resolve(new ArrayBuffer(8));
+    for (let k = 0; k < 6; k++) await flush();
+    expect(f.pending[1].start).toBe(2 * SR - 50);
+    f.pending[1].resolve(new ArrayBuffer(8));
+    for (let k = 0; k < 6; k++) await flush();
+    const ctx = FakeCtx.last;
+    const t0 = ctx.sources[0].started!;
+    expect(ctx.sources[1].started! - t0).toBeCloseTo((SR - 50) / SR, 6);
+    const curves = ctx.gains.flatMap((g) => g.curves);
+    expect(curves.length).toBe(2); // fade out on the first, fade in on the second
+    expect(curves.every(([, , d]) => Math.abs(d - 100 / SR) < 1e-9)).toBe(true);
+  });
+
+  it('starting inside a muted segment runs the clock from there', async () => {
+    const f = controlledFetch();
+    const e = new PlaybackEngine(SR, 3 * SR, f.fetch);
+    e.setSegments([seg(0, SR), seg(SR, 2 * SR, { muted: true }), seg(2 * SR, 3 * SR)]);
+    e.seek(1.5 * SR);
+    e.play();
+    for (let k = 0; k < 4; k++) await flush();
+    expect(e.playing).toBe(true);
+    FakeCtx.last.currentTime += 0.24; // t0 is currentTime + 0.04
+    expect(Math.abs(e.currentSample - 1.7 * SR)).toBeLessThan(SR / 100);
   });
 });

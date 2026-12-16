@@ -25,7 +25,7 @@
 
   // Engine follows the project and its kept ranges.
   $effect(() => { void app.project?.id; player.attach(); });
-  $effect(() => { void app.keepRanges; player.setRanges(); });
+  $effect(() => { void app.segments; player.setRanges(); });
   onDestroy(() => player.detach());
 
   $effect(() => { void app.project?.id; editor.reset(); });

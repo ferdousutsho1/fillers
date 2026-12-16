@@ -1,5 +1,6 @@
+import type { Seg } from '../timeline/map';
 import type { Range } from '../types';
-import { nextKept, planSchedule, sourceAt, type Entry } from './schedule';
+import { nextKept, planSchedule, sourceAt, toSegs, type Entry } from './schedule';
 
 const CHUNK_SECONDS = 10;
 const LOOKAHEAD_SECONDS = 25; // keep this much decoded audio ahead; older buffers are released
@@ -7,14 +8,15 @@ const LOOKAHEAD_SECONDS = 25; // keep this much decoded audio ahead; older buffe
 type Fetcher = (start: number, end: number) => Promise<ArrayBuffer>;
 
 /**
- * Gapless playback of kept ranges. Short PCM chunks are fetched from the backend, decoded at the source
+ * Gapless playback of the output plan (kept audio, muted parts, crossfades). Short PCM chunks are fetched from the backend, decoded at the source
  * sample rate and scheduled back to back on the AudioContext clock, so cuts are seamless and memory stays
  * bounded on 90-minute files. The audio clock is the master clock for the UI and video.
  */
 export class PlaybackEngine {
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
-  private ranges: Range[] = [];
+  private segs: Seg[] = [];
+  private endTimer: number | null = null; // ends playback when the plan finishes on a muted part
   private plan: Entry[] = [];
   private next = 0; // next plan index to schedule
   private t0 = 0; // ctx time at which outStart 0 plays
@@ -34,9 +36,14 @@ export class PlaybackEngine {
 
   constructor(private sampleRate: number, private totalSamples: number, private fetchChunk: Fetcher) {}
 
-  setRanges(ranges: Range[]) {
-    this.ranges = ranges;
+  setSegments(segs: Seg[]) {
+    this.segs = segs;
     if (this.playing) this.play(this.currentSample, this.stopAt);
+  }
+
+  /** Plain kept ranges (an all-plain plan). */
+  setRanges(ranges: Range[]) {
+    this.setSegments(toSegs(ranges));
   }
 
   get currentSample(): number {
@@ -56,9 +63,9 @@ export class PlaybackEngine {
     this.halt();
     const gen = ++this.generation;
     this.stopAt = stopAt;
-    from = nextKept(this.ranges, from);
-    if (from >= this.totalSamples || (this.ranges.length && from >= this.ranges[this.ranges.length - 1][1])) {
-      from = nextKept(this.ranges, 0); // at the end: start over
+    from = nextKept(this.segs, from);
+    if (from >= this.totalSamples || (this.segs.length && from >= this.segs[this.segs.length - 1].end)) {
+      from = nextKept(this.segs, 0); // at the end: start over
     }
     this.position = from;
     if (!this.ctx) {
@@ -70,15 +77,15 @@ export class PlaybackEngine {
     if (this.ctx.state === 'suspended') await this.ctx.resume();
     if (gen !== this.generation) return; // a newer play/seek/pause happened while resuming
     this.gain!.gain.value = this.volume;
-    this.plan = planSchedule(this.ranges, from, CHUNK_SECONDS * this.sampleRate, stopAt);
+    this.plan = planSchedule(this.segs, from, CHUNK_SECONDS * this.sampleRate, stopAt);
     this.next = 0;
     if (!this.plan.length) { this.loading = false; return; }
     this.playing = true;
     this.onState(true);
-    // Wait for the first chunk so the clock starts exactly when audio does.
-    const first = await this.load(0);
+    // Wait for the first chunk so the clock starts exactly when audio does (a muted start needs none).
+    const first = this.plan[0].muted ? null : await this.load(0);
     if (gen !== this.generation) return;
-    if (!first) return this.fail();
+    if (!first && !this.plan[0].muted) return this.fail();
     this.t0 = this.ctx.currentTime + 0.04;
     this.loading = false;
     this.start(0, first);
@@ -122,6 +129,8 @@ export class PlaybackEngine {
     this.loading = false;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+    if (this.endTimer !== null) clearTimeout(this.endTimer);
+    this.endTimer = null;
     for (const s of this.sources) {
       s.onended = null;
       try { s.stop(); } catch { /* already stopped */ }
@@ -137,7 +146,7 @@ export class PlaybackEngine {
     if (!p) {
       const e = this.plan[i];
       const ctx = this.ctx!;
-      p = this.fetchChunk(e.srcStart, e.srcEnd)
+      p = this.fetchChunk(e.srcStart - e.leadIn, e.srcEnd + e.tailOut)
         .then((buf) => ctx.decodeAudioData(buf))
         .catch(() => null);
       this.pending.set(i, p);
@@ -145,23 +154,50 @@ export class PlaybackEngine {
     return p;
   }
 
-  private start(i: number, buffer: AudioBuffer) {
+  private start(i: number, buffer: AudioBuffer | null) {
     const ctx = this.ctx!;
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(this.gain!);
-    const when = this.t0 + this.plan[i].outStart / this.sampleRate;
-    src.start(Math.max(when, ctx.currentTime));
+    const e = this.plan[i];
+    const sr = this.sampleRate;
     const isLast = i === this.plan.length - 1;
-    src.onended = () => {
-      this.sources = this.sources.filter((s) => s !== src);
-      src.disconnect();
+    const finish = () => {
       if (isLast && this.playing) {
-        this.position = this.plan[i].srcEnd;
+        this.position = e.srcEnd;
         this.halt();
         this.onState(false);
         this.onEnded();
       }
+    };
+    if (e.muted || !buffer) {
+      // Silence: nothing to play; the clock simply runs. Finish the plan on time if this is the end.
+      if (isLast) {
+        const endAt = this.t0 + (e.outStart + e.srcEnd - e.srcStart) / sr;
+        this.endTimer = globalThis.setTimeout(finish, Math.max(0, (endAt - ctx.currentTime) * 1000)) as unknown as number;
+      }
+      return;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    let out: AudioNode = this.gain!;
+    const when = this.t0 + (e.outStart - e.leadIn) / sr;
+    if (e.fadeIn || e.fadeOut) {
+      // Equal-power crossfade, centred on the join, matching the WAV export.
+      const g = ctx.createGain();
+      g.connect(this.gain!);
+      out = g;
+      if (e.fadeIn) g.gain.setValueCurveAtTime(fadeCurve(e.fadeIn, true), when, e.fadeIn / sr);
+      if (e.fadeOut) {
+        const end = this.t0 + (e.outStart + e.srcEnd - e.srcStart) / sr; // the join, in context time
+        const n = e.fadeOut;
+        g.gain.setValueCurveAtTime(fadeCurve(n, false), end - (n - Math.floor(n / 2)) / sr, n / sr);
+      }
+    }
+    src.connect(out);
+    src.start(Math.max(when, ctx.currentTime));
+    src.onended = () => {
+      this.sources = this.sources.filter((s) => s !== src);
+      src.disconnect();
+      if (out !== this.gain) out.disconnect();
+      finish();
     };
     this.sources.push(src);
   }
@@ -173,11 +209,16 @@ export class PlaybackEngine {
     const horizon = now + LOOKAHEAD_SECONDS * this.sampleRate;
     // Prefetch the next two chunks, schedule those that are ready, in order.
     for (let k = this.next; k < Math.min(this.plan.length, this.next + 2); k++) {
-      if (this.plan[k].outStart < horizon) this.load(k);
+      if (this.plan[k].outStart < horizon && !this.plan[k].muted) this.load(k);
     }
     const i = this.next;
     if (i >= this.plan.length || this.plan[i].outStart >= horizon) return;
     this.next++;
+    if (this.plan[i].muted) {
+      this.start(i, null);
+      this.pump();
+      return;
+    }
     this.load(i).then((buf) => {
       this.pending.delete(i);
       if (gen !== this.generation) return;
@@ -186,6 +227,17 @@ export class PlaybackEngine {
       this.pump();
     });
   }
+}
+
+/** Equal-power fade curve over n samples (in: sin, out: cos), sampled densely enough for Web Audio. */
+function fadeCurve(n: number, fadeIn: boolean): Float32Array {
+  const len = Math.max(2, Math.min(n, 512));
+  const c = new Float32Array(len);
+  for (let k = 0; k < len; k++) {
+    const t = (k + 0.5) / len;
+    c[k] = fadeIn ? Math.sin((t * Math.PI) / 2) : Math.cos((t * Math.PI) / 2);
+  }
+  return c;
 }
 
 export async function fetchPcm(url: string): Promise<ArrayBuffer> {

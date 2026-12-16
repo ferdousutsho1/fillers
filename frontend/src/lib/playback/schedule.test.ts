@@ -7,11 +7,11 @@ const R: Range[] = [[0, 100], [200, 300], [500, 1000]];
 describe('planSchedule', () => {
   it('starting inside a cut begins at the next kept range', () => {
     const p = planSchedule(R, 150, 1000);
-    expect(p[0]).toEqual({ srcStart: 200, srcEnd: 300, outStart: 0 });
+    expect(p[0]).toMatchObject({ srcStart: 200, srcEnd: 300, outStart: 0 });
   });
 
   it('starting mid-range begins at the start sample', () => {
-    expect(planSchedule(R, 50, 1000)[0]).toEqual({ srcStart: 50, srcEnd: 100, outStart: 0 });
+    expect(planSchedule(R, 50, 1000)[0]).toMatchObject({ srcStart: 50, srcEnd: 100, outStart: 0 });
   });
 
   it('entries are back to back in output time', () => {
@@ -51,5 +51,37 @@ describe('nextKept', () => {
     expect(nextKept(R, 150)).toBe(200);
     expect(nextKept(R, 250)).toBe(250);
     expect(nextKept(R, 1200)).toBe(1000);
+  });
+});
+
+describe('planSchedule with cut styles', () => {
+  const seg = (start: number, end: number, o: Partial<{ muted: boolean; fadeIn: number; fadeOut: number }> = {}) =>
+    ({ start, end, muted: false, fadeIn: 0, fadeOut: 0, ...o });
+
+  it('a muted segment takes output time but is marked muted', () => {
+    const p = planSchedule([seg(0, 100), seg(100, 150, { muted: true }), seg(150, 300)], 0, 1000);
+    expect(p.map((e) => [e.srcStart, e.srcEnd, e.outStart, e.muted])).toEqual(
+      [[0, 100, 0, false], [100, 150, 100, true], [150, 300, 150, false]]);
+  });
+
+  it('a crossfade gives the outgoing side a tail and the incoming side a lead-in', () => {
+    const p = planSchedule([seg(0, 1000, { fadeOut: 101 }), seg(2000, 3000, { fadeIn: 101 })], 0, 10_000);
+    expect(p[0]).toMatchObject({ srcStart: 0, srcEnd: 1000, outStart: 0, fadeOut: 101, tailOut: 50, leadIn: 0 });
+    expect(p[1]).toMatchObject({ srcStart: 2000, srcEnd: 3000, outStart: 1000, fadeIn: 101, leadIn: 51, tailOut: 0 });
+  });
+
+  it('only the outer chunks of a segment carry its fades', () => {
+    const p = planSchedule([seg(0, 100), seg(200, 1200, { fadeIn: 20, fadeOut: 20 }), seg(1300, 1400)], 0, 400);
+    const mid = p.filter((e) => e.srcStart >= 200 && e.srcEnd <= 1200);
+    expect(mid.map((e) => [e.fadeIn, e.fadeOut])).toEqual([[20, 0], [0, 0], [0, 20]]);
+  });
+
+  it('playback starting right at a crossfaded segment has no lead-in', () => {
+    const p = planSchedule([seg(0, 100, { fadeOut: 20 }), seg(200, 300, { fadeIn: 20 })], 200, 1000);
+    expect(p[0]).toMatchObject({ srcStart: 200, outStart: 0, fadeIn: 0, leadIn: 0 });
+  });
+
+  it('nextKept treats a muted segment as playable', () => {
+    expect(nextKept([seg(0, 100), seg(100, 150, { muted: true }), seg(300, 400)], 120)).toBe(120);
   });
 });

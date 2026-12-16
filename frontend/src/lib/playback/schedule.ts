@@ -1,22 +1,43 @@
+import type { Seg } from '../timeline/map';
 import type { Range } from '../types';
 
 export interface Entry {
   srcStart: number; // source samples
   srcEnd: number;
   outStart: number; // samples from the moment playback started
+  muted: boolean; // silence or gap: the clock passes, nothing is fetched or played
+  fadeIn: number; // crossfade length N at this entry's start (0 = none)
+  fadeOut: number; // crossfade length N at this entry's end
+  leadIn: number; // samples borrowed before srcStart (N - N // 2), played that much early
+  tailOut: number; // samples borrowed after srcEnd (N // 2)
 }
 
-/** Kept audio from `from` (to `stop`), split into chunks, laid back to back in output time. */
-export function planSchedule(ranges: Range[], from: number, chunk: number, stop = Infinity): Entry[] {
+/** Plain kept ranges become an all-plain plan, so callers may pass either. */
+export function toSegs(plan: (Seg | Range)[]): Seg[] {
+  return plan.map((x) => (Array.isArray(x) ? { start: x[0], end: x[1], muted: false, fadeIn: 0, fadeOut: 0 } : x));
+}
+
+/**
+ * The output plan from `from` (to `stop`), split into chunks, laid back to back in output time.
+ * Crossfades use the same split as the WAV export: the outgoing side runs N // 2 past its end, the
+ * incoming side starts N - N // 2 before its start, so output timing is unchanged.
+ */
+export function planSchedule(plan: (Seg | Range)[], from: number, chunk: number, stop = Infinity): Entry[] {
   const out: Entry[] = [];
   let t = 0;
-  for (const [rs, re] of ranges) {
-    const s = Math.max(rs, from);
-    const e = Math.min(re, stop);
+  for (const seg of toSegs(plan)) {
+    const s = Math.max(seg.start, from);
+    const e = Math.min(seg.end, stop);
     if (e <= s) continue;
     for (let a = s; a < e; a += chunk) {
       const b = Math.min(a + chunk, e);
-      out.push({ srcStart: a, srcEnd: b, outStart: t });
+      // No lead-in on the very first entry: there's nothing earlier to overlap with.
+      const fadeIn = a === seg.start && seg.fadeIn && t > 0 ? seg.fadeIn : 0;
+      const fadeOut = b === seg.end && seg.fadeOut && !seg.muted ? seg.fadeOut : 0;
+      out.push({
+        srcStart: a, srcEnd: b, outStart: t, muted: seg.muted,
+        fadeIn, fadeOut, leadIn: fadeIn - Math.floor(fadeIn / 2), tailOut: Math.floor(fadeOut / 2),
+      });
       t += b - a;
     }
   }
@@ -35,22 +56,23 @@ export function sourceAt(plan: Entry[], outPos: number): number {
   return Math.min(e.srcStart + Math.max(0, outPos - e.outStart), e.srcEnd);
 }
 
-/** If `sample` is inside a cut, the start of the next kept range (or the end of the last one). */
-export function nextKept(ranges: Range[], sample: number): number {
-  for (const [s, e] of ranges) {
-    if (sample < s) return s;
-    if (sample < e) return sample;
+/** If `sample` is inside a cut, the start of the next playable segment (or the end of the last one). */
+export function nextKept(plan: (Seg | Range)[], sample: number): number {
+  const segs = toSegs(plan);
+  for (const { start, end } of segs) {
+    if (sample < start) return start;
+    if (sample < end) return sample;
   }
-  return ranges.length ? ranges[ranges.length - 1][1] : 0;
+  return segs.length ? segs[segs.length - 1].end : 0;
 }
 
 /** Edited-timeline position of a source sample (samples), for the transport clock. */
-export function editedPosition(ranges: Range[], sample: number): number {
+export function editedPosition(plan: (Seg | Range)[], sample: number): number {
   let acc = 0;
-  for (const [s, e] of ranges) {
-    if (sample < s) return acc;
-    if (sample < e) return acc + (sample - s);
-    acc += e - s;
+  for (const { start, end } of toSegs(plan)) {
+    if (sample < start) return acc;
+    if (sample < end) return acc + (sample - start);
+    acc += end - start;
   }
   return acc;
 }
