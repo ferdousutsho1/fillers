@@ -90,6 +90,55 @@ def test_download_reports_growing_progress(tmp_path, monkeypatch):
     assert len(mids) >= 2 and mids == sorted(mids)
 
 
+def test_download_progress_comes_from_library_bytes(tmp_path, monkeypatch):
+    """Xet writes the file out of order, so progress must come from huggingface_hub's own byte count."""
+    import time
+
+    def snapshot(repo_id, local_dir, tqdm_class=None, **kw):
+        # Mirrors snapshot_download: a file-count bar plus a byte bar fed by every file.
+        files = tqdm_class(total=2, desc="Fetching 2 files")
+        bar = tqdm_class(total=0, initial=0, unit="B", unit_scale=True, desc="Reconstructing")
+        bar.total = 3_000_000_000
+        for _ in range(3):
+            bar.update(1_000_000_000)
+            time.sleep(0.4)
+        files.close()
+        bar.close()
+        return str(local_dir)
+
+    monkeypatch.setattr(registry, "_snapshot_download", lambda: snapshot)
+    monkeypatch.setattr(registry, "POLL_SECONDS", 0.1)
+    seen = []
+    registry.download(tmp_path, "crisperwhisper", lambda f, m: seen.append((f, m)))
+    msgs = [m for _, m in seen]
+    assert any("1.0 of 3.0 GB" in m for m in msgs)
+    assert any("2.0 of 3.0 GB" in m for m in msgs)
+    mids = [f for f, _ in seen if 0.05 < f < 1.0]
+    assert mids == sorted(mids) and mids[-1] > 0.6
+
+
+def test_running_download_is_listed_and_reused(tmp_path, monkeypatch):
+    import threading
+    release = threading.Event()
+
+    def snapshot(repo_id, local_dir, **kw):
+        release.wait(5)
+        return str(local_dir)
+
+    monkeypatch.setattr(registry, "runtime_available", lambda engine: True)
+    monkeypatch.setattr(registry, "_snapshot_download", lambda: snapshot)
+    cfg = AppConfig(data_dir=tmp_path)
+    save_config(cfg, tmp_path / "c.json")
+    client = TestClient(create_app(config_path=tmp_path / "c.json"), base_url="http://127.0.0.1",
+                        headers={"X-TextCut": "1"})
+    first = client.post("/api/models/crisperwhisper/download").json()["job_id"]
+    listed = {m["id"]: m.get("job_id") for m in client.get("/api/models").json()}
+    assert listed["crisperwhisper"] == first and listed["crisperwhisper-medium"] is None
+    # A page opened later gets the same download instead of an error or a second copy.
+    assert client.post("/api/models/crisperwhisper/download").json()["job_id"] == first
+    release.set()
+
+
 def test_unknown_model_rejected(tmp_path):
     with pytest.raises(ValueError):
         registry.make_transcriber("faster-whisper", "nope", tmp_path)

@@ -119,6 +119,8 @@ export interface ModelInfo {
   keeps_fillers: boolean;
   installed: boolean;
   available: boolean;
+  /** Set while this model is downloading, so a page opened later can follow it. */
+  job_id: string | null;
 }
 
 export interface ExportRequest {

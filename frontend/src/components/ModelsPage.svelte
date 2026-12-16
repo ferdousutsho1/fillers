@@ -10,9 +10,14 @@
   let jobs = $state<Record<string, JobStatus>>({});
   let loaded = $state(false);
 
+  // Models whose download this page is already following.
+  const following = new Set<string>();
+
   async function refresh() {
     try { models = await api.models(); } catch (e) { app.error(e); }
     loaded = true;
+    // Pick up downloads started earlier (before a reload, or from another visit to this page).
+    for (const m of models) if (m.job_id) void follow(m, m.job_id);
   }
   onMount(refresh);
 
@@ -21,10 +26,19 @@
   async function download(m: ModelInfo) {
     try {
       const { job_id } = await api.downloadModel(m.id);
-      const s = await waitJob(job_id, (st) => (jobs = { ...jobs, [m.id]: st }), 1000);
+      await follow(m, job_id);
+    } catch (e) { app.error(e); }
+  }
+
+  async function follow(m: ModelInfo, jobId: string) {
+    if (following.has(m.id)) return;
+    following.add(m.id);
+    try {
+      const s = await waitJob(jobId, (st) => (jobs = { ...jobs, [m.id]: st }), 1000);
       if (s.state === 'done') app.toast(`${m.name} is ready`, 'success');
       else if (s.state === 'failed') app.toast(s.message, 'error', undefined, 9000);
     } catch (e) { app.error(e); }
+    following.delete(m.id);
     const { [m.id]: _, ...rest } = jobs;
     jobs = rest;
     await refresh();

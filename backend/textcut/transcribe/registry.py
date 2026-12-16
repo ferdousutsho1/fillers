@@ -96,16 +96,54 @@ def _snapshot_download():
     return snapshot_download
 
 
+class _Discard:
+    def write(self, s: str) -> int:
+        return len(s)
+
+    def flush(self) -> None:
+        pass
+
+
+def _byte_tracker() -> tuple[type, list]:
+    """A silent progress-bar class for huggingface_hub that remembers its byte bars.
+
+    The Xet downloader fills the model file out of order, so the file's size on disk says little
+    about progress; the library's own count of bytes written is the reliable measure.
+    """
+    from huggingface_hub.utils import tqdm as hf_tqdm
+
+    bars: list = []
+
+    class Tracker(hf_tqdm):
+        def __init__(self, *args, **kwargs):
+            kwargs.pop("name", None)
+            kwargs.update(disable=False, file=_Discard())
+            super(hf_tqdm, self).__init__(*args, **kwargs)  # skip hf's "progress bars disabled" switch
+            if kwargs.get("unit") == "B":
+                bars.append(self)
+
+    return Tracker, bars
+
+
+def _bytes_written(bars: list) -> tuple[float, float] | None:
+    """(bytes written, total bytes) from the reconstruction bar, or None before it exists."""
+    if not bars:
+        return None
+    bar = next((b for b in bars if str(b.desc).startswith("Reconstruct")), bars[0])
+    return float(bar.n or 0), float(bar.total or 0)
+
+
 def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], None]) -> None:
     s = spec(model_id)
     d = model_dir(data_dir, model_id)
     d.mkdir(parents=True, exist_ok=True)
     on_progress(0.05, f"Downloading {s.name} (~{s.size_gb:g} GB)…")
     result: dict = {}
+    tracker, bars = _byte_tracker()
 
     def run():
         try:
-            _snapshot_download()(repo_id=s.hf_repo, local_dir=str(d))
+            _snapshot_download()(repo_id=s.hf_repo, local_dir=str(d), tqdm_class=tracker)
         except Exception as e:  # reported below
             result["error"] = e
 
@@ -115,10 +153,16 @@ def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], 
     last = 0.05
     while t.is_alive():
         t.join(POLL_SECONDS)
-        done = _dir_size(d)
-        frac = min(0.97, max(last, 0.05 + 0.92 * done / expected))
+        written = _bytes_written(bars)
+        if written is None:
+            done, total = _dir_size(d), expected
+        else:
+            done, total = written
+            if total < 0.5 * expected:  # totals arrive file by file; don't trust a partial one
+                total = expected
+        frac = min(0.97, max(last, 0.05 + 0.92 * done / total))
         last = frac
-        on_progress(frac, f"Downloading {s.name}… {done / 1e9:.1f} of ~{s.size_gb:g} GB")
+        on_progress(frac, f"Downloading {s.name}… {done / 1e9:.1f} of {total / 1e9:.1f} GB")
     if "error" in result:
         e = result["error"]
         raise UserError(f"Download of {s.name} failed: {type(e).__name__}: {e}"[:400])
