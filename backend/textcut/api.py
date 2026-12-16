@@ -156,7 +156,7 @@ class ExportReq(BaseModel):
 
 
 def create_app(config_path: Path | None = None) -> FastAPI:
-    app = FastAPI(title="TextCut")
+    app = FastAPI(title="Fillers")
     S = State(config_path or default_config_path())
     app.state.textcut = S
 
@@ -169,7 +169,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     @app.middleware("http")
     async def require_app_header(request: Request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-textcut") != "1":
-            return JSONResponse(status_code=403, content={"detail": "Requests must come from the TextCut app."})
+            return JSONResponse(status_code=403, content={"detail": "Requests must come from the Fillers app."})
         return await call_next(request)
 
     @app.exception_handler(ValueError)
@@ -402,7 +402,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         ranges = E.keep_ranges(p.edits, p.media.total_samples)
         out_dir = Path(body.out_dir) if body.out_dir else Path(p.media.path).parent
         out_dir.mkdir(parents=True, exist_ok=True)
-        base = out_dir / f"{p.name} - TextCut"
+        base = out_dir / f"{p.name} - Fillers"
         if (base.with_suffix(".wav").resolve() == Path(p.media.path).resolve()):
             raise HTTPException(400, "Export would overwrite the original media.")
         files = []

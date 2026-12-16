@@ -23,7 +23,7 @@ def main() -> None:
         webbrowser.open(url)
 
     threading.Thread(target=open_browser, daemon=True).start()
-    print(f"TextCut running at {url}  (close this window to quit)")
+    print(f"Fillers running at {url}  (close this window to quit)")
     uvicorn.run(app, host=HOST, port=port, log_level="warning")
 
 

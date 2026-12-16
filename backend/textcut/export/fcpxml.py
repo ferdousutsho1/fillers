@@ -57,7 +57,7 @@ def write_fcpxml(project: Project, ranges: list[tuple[int, int]], mode: Mode, fp
 
     root = ET.Element("fcpxml", version="1.10")
     res = ET.SubElement(root, "resources")
-    ET.SubElement(res, "format", id="r1", name=f"TextCut {width}x{height} {fps:g}",
+    ET.SubElement(res, "format", id="r1", name=f"Fillers {width}x{height} {fps:g}",
                   frameDuration=str(fd), width=str(width), height=str(height))
     asset = ET.SubElement(
         res, "asset", id="r2", name=Path(info.path).stem, start="0s",
@@ -67,7 +67,7 @@ def write_fcpxml(project: Project, ranges: list[tuple[int, int]], mode: Mode, fp
     ET.SubElement(asset, "media-rep", kind="original-media", src=Path(info.path).resolve().as_uri())
 
     lib = ET.SubElement(root, "library")
-    event = ET.SubElement(lib, "event", name="TextCut")
+    event = ET.SubElement(lib, "event", name="Fillers")
     proj = ET.SubElement(event, "project", name=project.name)
     seq = ET.SubElement(proj, "sequence", format="r1", tcStart="0s", tcFormat="NDF",
                         audioLayout="stereo" if info.channels >= 2 else "mono", audioRate=f"{sr // 1000}k")

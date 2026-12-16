@@ -17,7 +17,7 @@ if exist frontend\package.json (
 )
 
 echo.
-echo Setup complete. Run start.bat to open TextCut.
+echo Setup complete. Run start.bat to open Fillers.
 exit /b 0
 
 :error

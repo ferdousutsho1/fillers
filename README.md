@@ -1,4 +1,4 @@
-# TextCut
+# 𝙵̶ Fillers
 
 A local, transcript-based rough-cut tool: open a recording, transcribe it, strike out fillers and anything
 else by editing the text, then hand DaVinci Resolve a clean cut. Runs on this PC; nothing is uploaded except
@@ -10,7 +10,7 @@ the audio you send to ElevenLabs (if you use it).
 2. Your browser opens at `http://127.0.0.1:8765`. Close the black console window to quit.
 
 Optional, for offline transcription on your GPU: run **`setup_local_models.bat`** once (~4 GB of
-libraries), restart TextCut, then download a model on the **Models** page.
+libraries), restart Fillers, then download a model on the **Models** page.
 
 ## Transcription engines
 
@@ -24,7 +24,7 @@ libraries), restart TextCut, then download a model on the **Models** page.
 
 - **Select words → Delete** cuts them (select deleted words → Delete restores). **Ctrl+Z / Ctrl+Shift+Z** undo/redo.
 - **Fillers** panel: um / uh / hm / mm ticked by default; tick others, step through with ▲▼, Remove or Remove all.
-- **Double-click a word** to fix its text (subtitles only, audio untouched); TextCut offers to replace the
+- **Double-click a word** to fix its text (subtitles only, audio untouched); Fillers offers to replace the
   other occurrences. **Ctrl+H**: find & replace.
 - **Waveform**: scroll to zoom (down to 0.5 ms per pixel), drag a cut's red edges to fine-trim to the sample.
 - **Space** play/pause · **J / L** ±5 s · **← / →** ±1 s · click a word to jump there.
@@ -37,12 +37,13 @@ libraries), restart TextCut, then download a model on the **Models** page.
 - **Subtitles (.srt)** — from the corrected transcript, timed to the edit; words per caption (1 = word by word).
 - **Transcript (.txt)**.
 
-Exports go next to the original file as `<name> - TextCut.<ext>`. The original file is never modified.
+Exports go next to the original file as `<name> - Fillers.<ext>`. The original file is never modified.
 
 ## Where things are kept
 
 - Settings and API key: `%APPDATA%\TextCut\config.json` (the key never leaves this PC except to ElevenLabs).
 - Projects: `%APPDATA%\TextCut\projects\`. Local models: `%APPDATA%\TextCut\models\`.
+(The folder keeps its original name, TextCut, so existing settings and projects carry over.)
 
 ## Development
 

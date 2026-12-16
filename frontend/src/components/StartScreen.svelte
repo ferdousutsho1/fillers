@@ -37,7 +37,7 @@
   }
 
   async function remove(p: ProjectSummary) {
-    if (!confirm(`Remove "${p.name}" from TextCut?\nYour media file is not touched.`)) return;
+    if (!confirm(`Remove "${p.name}" from Fillers?\nYour media file is not touched.`)) return;
     await api.deleteProject(p.id).catch((e) => app.error(e));
     recents = recents.filter((r) => r.id !== p.id);
   }
@@ -45,7 +45,7 @@
 
 <div class="start">
   <header>
-    <div class="mark"><span class="blade"></span>TextCut</div>
+    <div class="mark" role="img" aria-label="Fillers"><span class="f" aria-hidden="true">F</span><span aria-hidden="true">Fillers</span></div>
     <div class="tools">
       <button class="btn ghost" onclick={() => app.go('models')}><Icon name="chip" />Models</button>
       <button class="btn icon ghost" onclick={() => app.go('settings')} aria-label="Settings"><Icon name="settings" /></button>
@@ -107,7 +107,8 @@
     padding: 14px 28px; border-bottom: 1px solid var(--line);
   }
   .mark { display: flex; align-items: center; gap: 10px; font: 600 15px var(--font-ui); letter-spacing: -0.01em; }
-  .blade { width: 18px; height: 3px; background: var(--accent); border-radius: 2px; }
+  .f { position: relative; font: 500 17px var(--font-mono); line-height: 1; }
+  .f::after { content: ''; position: absolute; left: -3px; right: -3px; top: 64%; height: 2px; background: var(--accent); border-radius: 1px; }
   .tools { display: flex; gap: 4px; align-items: center; }
   main {
     flex: 1; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 64px;

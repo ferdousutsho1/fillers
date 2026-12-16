@@ -11,7 +11,7 @@ set PY=backend\.venv\Scripts\python
 %PY% -m pip install "crisperwhisper[transformers]>=2.2.0" || goto :error
 %PY% -m pip install "faster-whisper>=1.1" "huggingface_hub>=0.24" nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10" || goto :error
 echo.
-echo Local transcription installed. Restart TextCut, then open Models to download a model.
+echo Local transcription installed. Restart Fillers, then open Models to download a model.
 exit /b 0
 :error
 echo Install failed. See the messages above.

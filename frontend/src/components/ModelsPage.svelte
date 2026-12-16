@@ -49,7 +49,7 @@
 
     {#if loaded && missingRuntime}
       <div class="notice">
-        <p><strong>Local transcription isn't fully installed.</strong> Close TextCut, run this once from the TextCut folder, then start it again:</p>
+        <p><strong>Local transcription isn't fully installed.</strong> Close Fillers, run this once from the app folder, then start it again:</p>
         <code class="mono">setup_local_models.bat</code>
         <p class="muted">About 4 GB of libraries (PyTorch with CUDA, CrisperWhisper, faster-whisper). Models download separately below.</p>
       </div>
