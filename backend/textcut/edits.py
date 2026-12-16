@@ -17,13 +17,17 @@ def new_cut_id() -> str:
 
 def cut_for_words(words: list[Word], first: int, last: int, sr: int, total: int,
                   padding_ms: int, origin: str) -> Cut:
-    """Cut removing words[first..last] and the gap after them, keeping `padding` next to kept words."""
+    """Cut removing words[first..last] and the gap after them, keeping `padding` before the next kept word.
+
+    The cut starts at the first deleted word (never inside it, never before the previous word ends), so a
+    filler that follows a word with no pause is removed completely.
+    """
     if first > last:
         first, last = last, first
     pad = round(padding_ms * sr / 1000)
     start = round(words[first].start * sr)
     if first > 0:
-        start = max(start, round(words[first - 1].end * sr) + pad)
+        start = max(start, round(words[first - 1].end * sr))
     if last + 1 < len(words):
         end = round(words[last + 1].start * sr) - pad
     else:

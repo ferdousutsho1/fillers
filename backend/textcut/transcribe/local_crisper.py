@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gc
+import re
 import threading
 from pathlib import Path
 
@@ -13,6 +14,10 @@ from .base import ProgressFn
 _SOUND_KINDS = {"sound"}
 
 
+_TAG = re.compile(r"^\[([^\]]+)\](\W*)$")  # "[laughter]." / "[UM],"
+_FILLER_TAGS = {"um", "uh", "hm", "mm", "er", "ah", "eh"}
+
+
 def words_from_result(result) -> list[Word]:
     out: list[Word] = []
     for w in getattr(result, "words", None) or []:
@@ -20,12 +25,15 @@ def words_from_result(result) -> list[Word]:
         if not raw:
             continue
         kind = getattr(w, "kind", None)
-        inner = raw[1:-1].strip() if raw.startswith("[") and raw.endswith("]") else None
-        if kind in _SOUND_KINDS or (inner and kind != "filler" and inner.lower() not in ("um", "uh", "hm", "mm")):
+        m = _TAG.match(raw)
+        inner, trail = (m.group(1).strip(), m.group(2)) if m else (None, "")
+        if kind in _SOUND_KINDS or (inner and kind != "filler" and inner.lower() not in _FILLER_TAGS):
             text, wkind = f"({inner or raw})", "event"
+        elif inner:
+            # bracketed fillers ([UM], [uh]) shown lower-case like Descript, keeping trailing punctuation
+            text, wkind = inner.lower() + trail, "word"
         else:
-            # bracketed fillers ([UM], [uh]) shown lower-case like Descript; plain words kept as spoken
-            text, wkind = (inner.lower() if inner else raw), "word"
+            text, wkind = raw, "word"
         out.append(Word(id=len(out), text=text, start=float(w.start), end=float(w.end), kind=wkind))
     return out
 

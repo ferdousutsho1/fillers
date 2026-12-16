@@ -123,6 +123,15 @@ def test_crisper_fillers_lowercased_and_split():
     assert [(w.text, w.kind) for w in ws] == [("um", "word"), ("uh", "word"), ("(breath)", "event")]
 
 
+def test_crisper_tags_with_punctuation():
+    from types import SimpleNamespace as NS
+    from textcut.transcribe.local_crisper import words_from_result
+    res = NS(words=[NS(word="[laughter].", start=0.1, end=0.4, kind=None),
+                    NS(word="[UM],", start=0.5, end=0.7, kind=None)])
+    ws = words_from_result(res)
+    assert [(w.text, w.kind) for w in ws] == [("(laughter)", "event"), ("um,", "word")]
+
+
 def test_local_engines_hidden_when_runtime_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "runtime_available", lambda engine: False)
     cfg = AppConfig(data_dir=tmp_path)

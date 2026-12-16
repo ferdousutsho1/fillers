@@ -27,11 +27,18 @@ def test_cut_for_middle_word_keeps_padding():
     assert c.origin == "filler"
 
 
-def test_cut_start_respects_padding_after_previous_word():
+def test_cut_never_keeps_start_of_deleted_word():
     ws = words3()
-    ws[1] = ws[1].model_copy(update={"start": 0.51})  # starts 10 ms after A ends
+    ws[1] = ws[1].model_copy(update={"start": 0.51})  # filler starts 10 ms after A ends (< padding)
     c = edits.cut_for_words(ws, 1, 1, SR, total=2 * SR, padding_ms=30, origin="text")
-    assert c.start == round(0.5 * SR) + round(0.03 * SR)
+    assert c.start == round(0.51 * SR)  # whole filler removed; padding can't come out of the filler
+
+
+def test_cut_never_starts_before_previous_word_ends():
+    ws = words3()
+    ws[1] = ws[1].model_copy(update={"start": 0.45})  # overlapping timestamps
+    c = edits.cut_for_words(ws, 1, 1, SR, total=2 * SR, padding_ms=30, origin="text")
+    assert c.start == round(0.5 * SR)
 
 
 def test_cut_last_word_runs_to_end():

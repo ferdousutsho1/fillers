@@ -41,6 +41,13 @@ def test_replace_phrase():
     assert t.words[7].corrected == ""
 
 
+def test_replace_keeps_surrounding_punctuation():
+    t = tr("Hi Joe Green Wood, welcome. (Green Wood)")
+    t, n = corrections.replace_all(t, "Green Wood", "Greenwood")
+    assert n == 2
+    assert [w.display for w in t.words] == ["Hi", "Joe", "Greenwood,", "", "welcome.", "(Greenwood)", ""]
+
+
 def test_replace_matches_corrected_text():
     t = corrections.correct_word(tr(), 1, "told")
     t, n = corrections.replace_all(t, "told", "asked")

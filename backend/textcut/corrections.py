@@ -1,6 +1,8 @@
 """Transcript text corrections. These change text only, never timing or audio."""
 from __future__ import annotations
 
+import re
+
 from .fillers import normalize_token
 from .models import Transcript
 
@@ -41,12 +43,17 @@ def replace_all(t: Transcript, find: str, replace: str) -> tuple[Transcript, int
         return t, 0
     words = list(t.words)
     for m in matches:
-        first = words[m[0]]
-        # Keep surrounding punctuation of the original first/last word.
-        words[m[0]] = first.model_copy(update={"corrected": replace})
+        # Keep the punctuation around the match: "(Green Wood," -> "(Greenwood,"
+        lead = _LEAD.match(words[m[0]].display).group(0)
+        trail = _TRAIL.search(words[m[-1]].display).group(0)
+        words[m[0]] = words[m[0]].model_copy(update={"corrected": f"{lead}{replace}{trail}"})
         for i in m[1:]:
             words[i] = words[i].model_copy(update={"corrected": ""})
     return t.model_copy(update={"words": words}), len(matches)
+
+
+_LEAD = re.compile(r"^[^\w]*")
+_TRAIL = re.compile(r"[^\w]*$")
 
 
 def rename_speaker(t: Transcript, speaker_id: str, name: str) -> Transcript:
