@@ -24,7 +24,7 @@ class FakeCtx {
   close() {}
   gains: { curves: [Float32Array, number, number][] }[] = [];
   createGain() {
-    const g = { gain: { value: 1, curves: [] as [Float32Array, number, number][], setValueCurveAtTime(c: Float32Array, t: number, d: number) { g.gain.curves.push([c, t, d]); } }, connect() {} };
+    const g = { gain: { value: 1, curves: [] as [Float32Array, number, number][], setValueCurveAtTime(c: Float32Array, t: number, d: number) { g.gain.curves.push([c, t, d]); }, ramps: [] as [number, number][], setValueAtTime(v: number, t: number) { g.gain.ramps.push([v, t]); }, linearRampToValueAtTime(v: number, t: number) { g.gain.ramps.push([v, t]); } }, connect() {} };
     this.gains.push(g.gain);
     return g;
   }

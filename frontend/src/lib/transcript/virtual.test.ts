@@ -88,3 +88,14 @@ describe('wordNear in edited time', () => {
     expect(wordNear(ws, new Set(), 1795, 1000)).toBe(0); // in source time B is nearer
   });
 });
+
+describe('deletedWords with cuts', () => {
+  it('a word a cut was made for is deleted even if a sliver of it is kept', () => {
+    const words = [w(0, 0, 1), w(1, 1.2, 1.8), w(2, 2, 3)];
+    // the cut for word 1 stops 20 ms short of its timed end
+    const ranges: Range[] = [[0, 57600], [85440, 144000]];
+    const cuts = [{ start: 57600, end: 85440, word_ids: [1] }];
+    expect([...deletedWords(words, ranges, 48000)]).toEqual([]);
+    expect([...deletedWords(words, ranges, 48000, cuts)]).toEqual([1]);
+  });
+});

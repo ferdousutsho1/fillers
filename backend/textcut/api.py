@@ -1,6 +1,7 @@
 """HTTP API (localhost only). Every edit returns an EditView so the UI stays in sync with one model."""
 from __future__ import annotations
 
+import logging
 import threading
 from pathlib import Path
 from typing import Literal
@@ -11,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 
-from . import corrections, edits as E, media
+from . import align, corrections, edits as E, media, quiet
 from .config import AppConfig, config_path as default_config_path, load_config, save_config
 from .export import fcpxml as fcpxml_mod
 from .export.srt import write_srt
@@ -22,7 +23,9 @@ from .history import History, ProjectState
 from .jobs import JobManager
 from .models import Cut, Project
 from .project_store import ProjectStore
-from .transcription import run_transcription
+from .transcription import run_retime, run_transcription
+
+log = logging.getLogger(__name__)
 
 MAX_CHUNK_SECONDS = 30
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -35,6 +38,7 @@ class State:
         self.store = ProjectStore(self.cfg.data_dir / "projects")
         self.jobs = JobManager()
         self.histories: dict[str, History] = {}
+        self.envelopes: dict = {}
         self.locks: dict[str, threading.Lock] = {}
         self._glock = threading.Lock()
 
@@ -56,6 +60,20 @@ class State:
         if p.transcript is None:
             raise HTTPException(400, "This project hasn't been transcribed yet.")
         return p
+
+    def envelope(self, p: Project):
+        """The recording's loudness (quiet.envelope), so cut edges land in silence; None if unavailable."""
+        hit = self.envelopes.get(p.id)
+        if hit is not None:
+            return hit
+        try:
+            pdir = self.store.dir(p.id)
+            env = quiet.load_envelope(media.ensure_speech16k(pdir, p.media), pdir / "cache" / "envelope.npy")
+        except Exception as e:
+            log.warning("no loudness envelope for %s: %s", p.id, e)
+            return None
+        self.envelopes[p.id] = env
+        return env
 
     def working_wav(self, p: Project) -> Path:
         return media.ensure_working_wav(self.store.dir(p.id), p.media)
@@ -233,7 +251,13 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     @app.get("/api/projects/{pid}")
     def get_project(pid: str):
         p = S.load(pid)
-        return {"project": p.model_dump(mode="json"), "view": S.view(p), "media_missing": S.store.media_missing(p)}
+        return {"project": p.model_dump(mode="json"), "view": S.view(p), "media_missing": S.store.media_missing(p),
+                "can_sharpen": can_sharpen(p)}
+
+    def can_sharpen(p: Project) -> bool:
+        """Whether this project's word times came from the speech model and the aligner can sharpen them."""
+        t = p.transcript
+        return bool(t and t.timing != "aligned" and align.supports(t.language) and align.available())
 
     @app.delete("/api/projects/{pid}")
     def delete_project(pid: str):
@@ -259,7 +283,14 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         S.load(pid)
         tx = make_transcriber(body.engine, body.model)
         S.histories.pop(pid, None)
-        return {"job_id": S.jobs.start("transcribe", run_transcription(S.store, pid, tx))}
+        return {"job_id": S.jobs.start("transcribe", run_transcription(S.store, pid, tx, S.cfg.data_dir))}
+
+    @app.post("/api/projects/{pid}/retime")
+    def retime(pid: str):
+        S.transcribed(pid)
+        return {"job_id": S.jobs.start("retime", run_retime(
+            S.store, pid, S.cfg.data_dir, S.cfg.padding_ms, lock=S.lock(pid),
+            after_save=lambda: S.histories.pop(pid, None)))}
 
     @app.get("/api/jobs/{jid}")
     def job(jid: str):
@@ -295,10 +326,10 @@ def create_app(config_path: Path | None = None) -> FastAPI:
                 raise HTTPException(400, "Word out of range")
             if body.origin == "filler":
                 c = E.cut_for_filler(words, body.first_word, body.last_word, p.media.sample_rate,
-                                     p.media.total_samples)
+                                     p.media.total_samples, env=S.envelope(p))
             else:
                 c = E.cut_for_words(words, body.first_word, body.last_word, p.media.sample_rate,
-                                    p.media.total_samples, S.cfg.padding_ms, body.origin)
+                                    p.media.total_samples, S.cfg.padding_ms, body.origin, env=S.envelope(p))
             c = c.model_copy(update=style_fields(p.edits, body.style, body.ms))
             return p.model_copy(update={"edits": E.apply_cut(p.edits, c)})
         S.transcribed(pid)
@@ -368,10 +399,12 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         # A silenced filler isn't heard any more, so it no longer counts as a live match.
         tm = E.TimeMapper(E.unmuted_ranges(E.output_plan(p.edits, p.media.total_samples, sr)))
         found = find_fillers(words, S.cfg.filler_categories)
+        removed = E.removed_word_ids(p.edits, words, sr)
         out = {}
         for key, cat in S.cfg.filler_categories.items():
             matches = [m for m in found.get(key, [])
-                       if tm.clip(round(words[m.first].start * sr), max(round(words[m.last].end * sr),
+                       if not all(words[i].id in removed for i in range(m.first, m.last + 1))
+                       and tm.clip(round(words[m.first].start * sr), max(round(words[m.last].end * sr),
                                                                         round(words[m.first].start * sr) + 1))]
             out[key] = {"label": cat.label, "default_on": cat.default_on,
                         "matches": [{"first": m.first, "last": m.last} for m in matches]}
@@ -387,10 +420,11 @@ def create_app(config_path: Path | None = None) -> FastAPI:
             live = live_fillers(p)
             st = p.edits
             upd = style_fields(p.edits, body.style, body.ms)
+            env = S.envelope(p)
             for key in body.categories:
                 for m in live.get(key, {}).get("matches", []):
                     c = E.cut_for_filler(p.transcript.words, m["first"], m["last"],
-                                         p.media.sample_rate, p.media.total_samples)
+                                         p.media.sample_rate, p.media.total_samples, env=env)
                     st = E.apply_cut(st, c.model_copy(update=upd))
             return p.model_copy(update={"edits": st})
         S.transcribed(pid)
@@ -477,6 +511,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         if (base.with_suffix(".wav").resolve() == Path(p.media.path).resolve()):
             raise HTTPException(400, "Export would overwrite the original media.")
         files = []
+        removed = E.removed_word_ids(p.edits, p.transcript.words, sr) if p.transcript else set()
         if body.wav:
             files.append(render_plan(S.working_wav(p), plan, base.with_suffix(".wav")))
         if body.fcpxml:
@@ -487,9 +522,9 @@ def create_app(config_path: Path | None = None) -> FastAPI:
                 srt_plan = E.snap_plan(plan, sr, fps, total=p.media.total_samples)
             files.append(write_srt(p.transcript, srt_plan, sr, base.with_suffix(".srt"),
                                    body.words_per_caption or S.cfg.words_per_caption,
-                                   body.max_chars or S.cfg.max_chars_per_line, body.speaker_names))
+                                   body.max_chars or S.cfg.max_chars_per_line, body.speaker_names, removed))
         if body.txt:
-            files.append(write_txt(p.transcript, plan, sr, base.with_suffix(".txt")))
+            files.append(write_txt(p.transcript, plan, sr, base.with_suffix(".txt"), removed))
         return {"files": [str(f) for f in files], "out_dir": str(out_dir),
                 "duration": E.plan_length(plan) / sr}
 

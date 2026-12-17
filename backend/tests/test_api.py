@@ -10,6 +10,15 @@ from textcut.config import AppConfig, save_config
 from textcut.models import Transcript, Word
 
 
+@pytest.fixture(autouse=True)
+def flat_loudness(monkeypatch):
+    """The tone fixture's two beating sines make its loudness swing every few ms; API tests check exact
+    cut positions, so they get an evenly quiet recording (quiet edges are tested in test_edits)."""
+    import numpy as np
+    from textcut import quiet
+    monkeypatch.setattr(quiet, "load_envelope", lambda wav, cache: np.full(4000, -80.0, dtype=np.float32))
+
+
 @pytest.fixture
 def env(tmp_path, tone_wav):
     cfg = AppConfig(data_dir=tmp_path / "data", elevenlabs_api_key="k-secret-123")
@@ -290,3 +299,66 @@ def test_export_follows_plan_with_silence(env, tone_wav, tmp_path):
     data, sr = sf.read(next(f for f in r["files"] if f.endswith(".wav")), always_2d=True)
     assert len(data) == 3 * sr
     assert abs(data[round(0.75 * sr):round(0.85 * sr)]).max() == 0
+
+
+def _wait_job(client, jid, timeout=10):
+    import time
+    t = time.time()
+    while time.time() - t < timeout:
+        s = client.get(f"/api/jobs/{jid}").json()
+        if s["state"] != "running":
+            return s
+        time.sleep(0.02)
+    raise AssertionError("job timed out")
+
+
+def test_retime_sharpens_words_and_moves_word_cuts(env, tone_wav, monkeypatch):
+    from types import SimpleNamespace as NS
+    from textcut import align
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    old = app.state.textcut.store.load(pid).transcript.words
+
+    class Shift:
+        def align(self, audio, text):
+            return NS(words=[NS(word=align.token(w), start=w.start + 0.05, end=w.end + 0.05) for w in old],
+                      skipped=[])
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(align, "available", lambda: True)
+    monkeypatch.setattr(align, "load_aligner", lambda data_dir, on_progress: Shift())
+    r = client.post(f"/api/projects/{pid}/cut", json={"first_word": 1, "last_word": 1, "origin": "filler"})
+    assert r.status_code == 200, r.text
+    before = client.get(f"/api/projects/{pid}").json()
+    assert before["project"]["transcript"]["timing"] == "model" and before["can_sharpen"] is True
+
+    r = client.post(f"/api/projects/{pid}/retime")
+    assert r.status_code == 200, r.text
+    s = _wait_job(client, r.json()["job_id"])
+    assert s["state"] == "done", s["message"]
+    body = client.get(f"/api/projects/{pid}").json()
+    t = body["project"]["transcript"]
+    assert t["timing"] == "aligned"
+    assert t["words"][2]["start"] == pytest.approx(1.25)
+    cut = body["view"]["edits"]["cuts"][0]
+    assert cut["start"] == round(0.75 * 48000) and cut["end"] == round(0.95 * 48000)
+    assert body["view"]["can_undo"] is False
+    assert body["can_sharpen"] is False
+
+
+def test_filler_cut_short_of_its_word_end_still_counts_as_removed(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    view = client.post(f"/api/projects/{pid}/cut", json={"first_word": 1, "last_word": 1, "origin": "filler"}).json()
+    c = view["edits"]["cuts"][0]
+    # the cut ends 20 ms before the "um" is timed to end (as a quiet edge may)
+    r = client.post(f"/api/projects/{pid}/trim", json={"cut_id": c["id"], "start": c["start"], "end": round(0.88 * 48000)})
+    assert r.status_code == 200, r.text
+    fl = client.get(f"/api/projects/{pid}/fillers").json()
+    assert all(m["first"] != 1 for m in fl["um"]["matches"])
+    r = client.post(f"/api/projects/{pid}/export", json={"wav": False, "fcpxml": False, "srt": False, "txt": True})
+    assert r.status_code == 200, r.text
+    txt = Path(r.json()["files"][0]).read_text(encoding="utf-8")
+    assert "um" not in txt.split()

@@ -24,7 +24,7 @@
   const sr = $derived(app.sampleRate);
   const total = $derived(app.totalSamples);
   const words = $derived(app.project?.transcript?.words ?? []);
-  const deleted = $derived(deletedWords(words, app.keepRanges, sr));
+  const deleted = $derived(deletedWords(words, app.keepRanges, sr, app.project?.edits?.cuts ?? []));
   // Plain word times for the draw loop (reading the reactive transcript 8,000 times a frame is slow).
   const wordTimes = $derived(words.map((w) => ({ start: w.start, end: w.end })));
 

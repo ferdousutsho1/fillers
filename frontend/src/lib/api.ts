@@ -37,6 +37,7 @@ export const api = {
 
   transcribe: (id: string, engine: string, model?: string | null) =>
     req<{ job_id: string }>('POST', `${P(id)}/transcribe`, { engine, model: model ?? null }),
+  retime: (id: string) => req<{ job_id: string }>('POST', `${P(id)}/retime`),
   job: (jid: string) => req<JobStatus>('GET', `/api/jobs/${jid}`),
   cancelJob: (jid: string) => req<{ ok: boolean }>('POST', `/api/jobs/${jid}/cancel`),
 

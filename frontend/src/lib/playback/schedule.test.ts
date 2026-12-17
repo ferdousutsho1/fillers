@@ -94,7 +94,7 @@ describe('fadeTimes', () => {
     for (let k = 0; k < 5000; k++) {
       const len = 2 + Math.floor(rnd() * 960);
       const entry = { srcStart: 0, srcEnd: len, outStart: Math.floor(rnd() * 1e7), muted: false,
-        fadeIn: len, fadeOut: len, leadIn: len - Math.floor(len / 2), tailOut: Math.floor(len / 2) };
+        fadeIn: len, fadeOut: len, leadIn: len - Math.floor(len / 2), tailOut: Math.floor(len / 2), declickIn: 0, declickOut: 0 };
       const t0 = rnd() * 1000;
       const f = fadeTimes(entry, t0, sr);
       expect(f.out!.start).toBeGreaterThan(f.in!.start + f.in!.duration);
@@ -103,10 +103,35 @@ describe('fadeTimes', () => {
   });
 
   it('normal fades keep their exact times', () => {
-    const e = { srcStart: 0, srcEnd: 48000, outStart: 48000, muted: false, fadeIn: 960, fadeOut: 960, leadIn: 480, tailOut: 480 };
+    const e = { srcStart: 0, srcEnd: 48000, outStart: 48000, muted: false, fadeIn: 960, fadeOut: 960, leadIn: 480, tailOut: 480, declickIn: 0, declickOut: 0 };
     const f = fadeTimes(e, 10, 48000);
     expect(f.in!.start).toBeCloseTo(10 + (48000 - 480) / 48000, 9);
     expect(f.in!.duration).toBeCloseTo(960 / 48000, 9);
     expect(f.out!.start).toBeCloseTo(10 + (96000 - 480) / 48000, 9);
+  });
+});
+
+describe('declicks at plain joins', () => {
+  const seg = (start: number, end: number, o: Partial<{ muted: boolean; fadeIn: number; fadeOut: number }> = {}) =>
+    ({ start, end, muted: false, fadeIn: 0, fadeOut: 0, ...o });
+
+  it('ramps both sides of a plain cut, like the WAV export', () => {
+    const p = planSchedule([seg(0, 1000), seg(2000, 3000)], 0, 10_000, Infinity, 96);
+    expect(p.map((e) => [e.declickIn, e.declickOut])).toEqual([[0, 96], [96, 0]]);
+  });
+
+  it('ramps into and out of silence', () => {
+    const p = planSchedule([seg(0, 1000), seg(1000, 1500, { muted: true }), seg(1500, 3000)], 0, 10_000, Infinity, 96);
+    expect(p.map((e) => [e.declickIn, e.declickOut])).toEqual([[0, 96], [0, 0], [96, 0]]);
+  });
+
+  it('leaves crossfades, chunk seams and the playback start alone', () => {
+    const p = planSchedule([seg(0, 1000, { fadeOut: 200 }), seg(2000, 3000, { fadeIn: 200 })], 500, 300, Infinity, 96);
+    expect(p.every((e) => e.declickIn === 0 && e.declickOut === 0)).toBe(true);
+  });
+
+  it('never ramps more than half a short piece', () => {
+    const p = planSchedule([seg(0, 1000), seg(2000, 2100), seg(3000, 4000)], 0, 10_000, Infinity, 96);
+    expect([p[1].declickIn, p[1].declickOut]).toEqual([50, 50]);
   });
 });

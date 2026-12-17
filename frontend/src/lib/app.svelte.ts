@@ -27,6 +27,8 @@ class AppState {
   canUndo = $state(false);
   canRedo = $state(false);
   mediaMissing = $state(false);
+  canSharpen = $state(false); // this project's word times can be sharpened
+  private sharpenTried = new Set<string>(); // projects sharpened automatically this session
   fillers = $state<Record<string, FillerGroup>>({});
   job = $state<JobStatus | null>(null);
   toasts = $state<Toast[]>([]);
@@ -98,9 +100,15 @@ class AppState {
       const r = await api.project(id);
       this.project = r.project;
       this.mediaMissing = r.media_missing;
+      this.canSharpen = !!r.can_sharpen;
       this.applyView(r.view);
       this.screen = 'editor';
       await this.refreshFillers();
+      // Older projects have the speech model's rough word times: sharpen them once, automatically.
+      if (this.canSharpen && !this.mediaMissing && !this.job && !this.sharpenTried.has(id)) {
+        this.sharpenTried.add(id);
+        void this.sharpen();
+      }
     } catch (e) {
       this.error(e);
     }
@@ -189,6 +197,26 @@ class AppState {
         this.toast('Transcript ready', 'success');
       } else if (final.state === 'failed') {
         this.toast(final.message || 'Transcription failed', 'error', undefined, 9000);
+      }
+    } catch (e) {
+      this.error(e);
+    } finally {
+      setTimeout(() => (this.job = null), 600);
+    }
+  }
+
+  /** Re-time the transcript with the forced aligner; word cuts move to match. */
+  async sharpen() {
+    const p = this.project;
+    if (!p || this.job) return;
+    try {
+      const { job_id } = await api.retime(p.id);
+      const final = await waitJob(job_id, (s) => (this.job = s));
+      if (final.state === 'done') {
+        if (this.project?.id === p.id) await this.open(p.id);
+        this.toast('Word timings sharpened. Cuts now land exactly on the words.', 'success');
+      } else if (final.state === 'failed') {
+        this.toast(final.message || "Couldn't sharpen the word timings", 'error', undefined, 9000);
       }
     } catch (e) {
       this.error(e);

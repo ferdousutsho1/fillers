@@ -20,6 +20,21 @@ libraries), restart Fillers, then download a model on the **Models** page.
 | CrisperWhisper 2.0 large / medium | local GPU | yes (verbatim) | no | free (non-commercial licence) |
 | Whisper large-v3 | local GPU | some | no | free |
 
+## Word timing (why cuts land on the words)
+
+Speech models guess where each word is from their own attention, which drifts 50–300 ms, enough to
+chop a word's end or leave half an "um" behind. So after transcribing, Fillers force-aligns the
+transcript to the audio (nyra-forced-aligner, English): every word, um and uh is placed on its actual
+sounds, to 10 ms. A 5-minute file takes about 5 s, a 90-minute one about 25 s on the GPU.
+
+Each cut edge is then moved to the quietest moment nearby, so a word's tail, a breath or the start of
+the next word is never clipped. Stutters ("I I") are split at the dip between the two.
+
+Projects transcribed before this sharpen their timings automatically the first time they're opened
+(**Sharpen timings** in the toolbar does it by hand); their word cuts move to match, and cuts you
+shaped by hand stay where they are. The timing model (~1.2 GB) downloads once, the first time it's
+needed, into the models folder.
+
 ## Editing
 
 - **Select words → Delete** cuts them (select deleted words → Delete restores). **Ctrl+Z / Ctrl+Shift+Z** undo/redo.

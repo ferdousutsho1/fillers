@@ -17,6 +17,7 @@ export interface Transcript {
   model: string;
   words: Word[];
   speakers: Record<string, string>;
+  timing?: 'model' | 'aligned'; // 'aligned': word times from the forced aligner
 }
 
 export interface Cut {
@@ -72,6 +73,7 @@ export interface ProjectResponse {
   project: Project;
   view: EditView;
   media_missing: boolean;
+  can_sharpen?: boolean; // word times can be sharpened by the forced aligner
 }
 
 export interface ProjectSummary {

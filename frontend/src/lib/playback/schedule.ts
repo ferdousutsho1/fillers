@@ -10,6 +10,8 @@ export interface Entry {
   fadeOut: number; // crossfade length N at this entry's end
   leadIn: number; // samples borrowed before srcStart (N - N // 2), played that much early
   tailOut: number; // samples borrowed after srcEnd (N // 2)
+  declickIn: number; // a short linear ramp up at a plain join (samples), as the WAV export does
+  declickOut: number; // a short linear ramp down before a plain join
 }
 
 /** Plain kept ranges become an all-plain plan, so callers may pass either. */
@@ -22,10 +24,19 @@ export function toSegs(plan: (Seg | Range)[]): Seg[] {
  * Crossfades use the same split as the WAV export: the outgoing side runs N // 2 past its end, the
  * incoming side starts N - N // 2 before its start, so output timing is unchanged.
  */
-export function planSchedule(plan: (Seg | Range)[], from: number, chunk: number, stop = Infinity): Entry[] {
+export function planSchedule(plan: (Seg | Range)[], from: number, chunk: number, stop = Infinity,
+  declick = 0): Entry[] {
   const out: Entry[] = [];
+  const segs = toSegs(plan);
   let t = 0;
-  for (const seg of toSegs(plan)) {
+  for (let k = 0; k < segs.length; k++) {
+    const seg = segs[k];
+    const prev = segs[k - 1];
+    const next = segs[k + 1];
+    // A plain join: the audio jumps (a cut) or meets silence. Ramp a couple of ms so it can't click.
+    const dc = seg.muted ? 0 : Math.min(declick, Math.floor((seg.end - seg.start) / 2));
+    const joinBefore = !!prev && (prev.muted || prev.end !== seg.start) && !seg.fadeIn;
+    const joinAfter = !!next && (next.muted || next.start !== seg.end) && !seg.fadeOut;
     const s = Math.max(seg.start, from);
     const e = Math.min(seg.end, stop);
     if (e <= s) continue;
@@ -37,6 +48,8 @@ export function planSchedule(plan: (Seg | Range)[], from: number, chunk: number,
       out.push({
         srcStart: a, srcEnd: b, outStart: t, muted: seg.muted,
         fadeIn, fadeOut, leadIn: fadeIn - Math.floor(fadeIn / 2), tailOut: Math.floor(fadeOut / 2),
+        declickIn: a === seg.start && t > 0 && joinBefore ? dc : 0,
+        declickOut: b === seg.end && b < stop && joinAfter ? dc : 0,
       });
       t += b - a;
     }

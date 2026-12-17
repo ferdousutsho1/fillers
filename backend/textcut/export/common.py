@@ -14,7 +14,7 @@ class KeptWord:
     end: int
 
 
-def kept_words(transcript: Transcript, plan, sr: int) -> list[KeptWord]:
+def kept_words(transcript: Transcript, plan, sr: int, removed: frozenset[int] | set[int] = frozenset()) -> list[KeptWord]:
     """Non-deleted spoken words with their output-time span (partly cut words are clipped).
 
     `plan` is an output plan or plain kept ranges. Muted parts (silence, gap) take output time but their
@@ -24,7 +24,7 @@ def kept_words(transcript: Transcript, plan, sr: int) -> list[KeptWord]:
     heard = TimeMapper([(g.start, g.end) for g in plan if not g.muted])
     out: list[KeptWord] = []
     for w in transcript.words:
-        if w.kind != "word":
+        if w.kind != "word" or w.id in removed:
             continue
         text = w.display.strip()
         if not text:

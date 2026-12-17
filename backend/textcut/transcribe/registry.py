@@ -140,21 +140,27 @@ def _bytes_written(bars: list) -> tuple[float, float] | None:
 
 def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], None]) -> None:
     s = spec(model_id)
-    d = model_dir(data_dir, model_id)
+    download_repo(s.hf_repo, model_dir(data_dir, model_id), s.name, s.size_gb, on_progress)
+
+
+def download_repo(repo: str, d: Path, name: str, size_gb: float,
+                  on_progress: Callable[[float, str], None]) -> None:
+    """Download a Hugging Face repo into `d` with byte-accurate progress; marks it complete at the end."""
+    d = Path(d)
     d.mkdir(parents=True, exist_ok=True)
-    on_progress(0.05, f"Downloading {s.name} (~{s.size_gb:g} GB)…")
+    on_progress(0.05, f"Downloading {name} (~{size_gb:g} GB)…")
     result: dict = {}
     tracker, bars = _byte_tracker()
 
     def run():
         try:
-            _snapshot_download()(repo_id=s.hf_repo, local_dir=str(d), tqdm_class=tracker)
+            _snapshot_download()(repo_id=repo, local_dir=str(d), tqdm_class=tracker)
         except Exception as e:  # reported below
             result["error"] = e
 
     t = threading.Thread(target=run, daemon=True)
     t.start()
-    expected = s.size_gb * 1e9
+    expected = size_gb * 1e9
     last = 0.05
     while t.is_alive():
         t.join(POLL_SECONDS)
@@ -168,12 +174,12 @@ def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], 
         done = min(done, total)
         frac = min(0.97, max(last, 0.05 + 0.92 * done / total))
         last = frac
-        on_progress(frac, f"Downloading {s.name}… {done / 1e9:.1f} of {total / 1e9:.1f} GB")
+        on_progress(frac, f"Downloading {name}… {done / 1e9:.1f} of {total / 1e9:.1f} GB")
     if "error" in result:
         e = result["error"]
-        raise UserError(f"Download of {s.name} failed: {type(e).__name__}: {e}"[:400])
+        raise UserError(f"Download of {name} failed: {type(e).__name__}: {e}"[:400])
     (d / COMPLETE_MARKER).write_text("ok")
-    on_progress(1.0, f"{s.name} ready")
+    on_progress(1.0, f"{name[0].upper() + name[1:]} ready")
 
 
 def delete(data_dir: Path, model_id: str) -> None:

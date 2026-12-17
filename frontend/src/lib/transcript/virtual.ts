@@ -54,9 +54,25 @@ export function visibleParagraphs(heights: number[], scrollTop: number, viewport
   return { first, last, offsetTop: prefix[first], total };
 }
 
-/** Indices of words with no kept audio (fully inside cuts). One sweep over sorted words and ranges. */
-export function deletedWords(words: Word[], ranges: Range[], sr: number): Set<number> {
+/**
+ * Indices of deleted words: those with no kept audio (fully inside cuts), and those a cut was made for
+ * that still touches them (a cut edge sits in the quietest spot, which may be a few ms inside the word's
+ * timed edge). One sweep over sorted words and ranges.
+ */
+export function deletedWords(words: Word[], ranges: Range[], sr: number,
+  cuts: { start: number; end: number; word_ids: number[] }[] = []): Set<number> {
   const out = new Set<number>();
+  const byId = new Map<number, number>();
+  if (cuts.length) words.forEach((w, i) => byId.set(w.id, i));
+  for (const c of cuts) {
+    for (const id of c.word_ids) {
+      const i = byId.get(id);
+      if (i === undefined) continue;
+      const s = Math.round(words[i].start * sr);
+      const e = Math.max(Math.round(words[i].end * sr), s + 1);
+      if (c.start < e && c.end > s) out.add(i);
+    }
+  }
   let r = 0;
   for (let i = 0; i < words.length; i++) {
     const s = Math.round(words[i].start * sr);

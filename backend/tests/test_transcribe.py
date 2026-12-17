@@ -116,3 +116,72 @@ def test_cancel(store, tone_wav):
     s = wait(jm, jid)
     assert s.state == "cancelled"
     assert store.load(p.id).transcript is None
+
+
+# ---- word timings are sharpened by the forced aligner after transcription ----
+class ShiftAligner:
+    """Places every word 50 ms later than given (a stand-in for the real forced aligner)."""
+
+    def __init__(self, words):
+        self.words = words
+
+    def align(self, audio, text):
+        from types import SimpleNamespace as NS
+        from textcut.align import token
+        toks = text.split()
+        ws = [w for w in self.words if token(w) in toks]
+        return NS(words=[NS(word=token(w), start=w.start + 0.05, end=w.end + 0.05) for w in ws], skipped=[])
+
+    def close(self):
+        pass
+
+
+class FixedTranscriber:
+    name = "fake"
+    wants_upload_audio = False
+
+    def __init__(self, words):
+        self.words = words
+
+    def transcribe(self, audio, language, on_progress, cancel):
+        from textcut.models import Transcript
+        return Transcript(language="en", engine="fake", model="fake", words=self.words)
+
+
+def _fake_words():
+    from textcut.models import Word
+    return [Word(id=0, text="Hi", start=0.1, end=0.4), Word(id=1, text="um", start=1.0, end=1.2),
+            Word(id=2, text="there", start=1.3, end=1.6)]
+
+
+def test_transcription_sharpens_word_timings(store, tone_wav, monkeypatch):
+    from textcut import align
+    words = _fake_words()
+    monkeypatch.setattr(align, "available", lambda: True)
+    monkeypatch.setattr(align, "load_aligner", lambda data_dir, on_progress: ShiftAligner(words))
+    p = store.create(tone_wav)
+    jm = JobManager()
+    jid = jm.start("transcribe", run_transcription(store, p.id, FixedTranscriber(words), data_dir=store.root))
+    s = wait(jm, jid)
+    assert s.state == "done", s.message
+    t = store.load(p.id).transcript
+    assert t.timing == "aligned"
+    assert [(w.start, w.end) for w in t.words] == [(0.15, 0.45), (1.05, 1.25), (1.35, 1.65)]
+
+
+def test_transcription_still_saves_when_alignment_fails(store, tone_wav, monkeypatch):
+    from textcut import align
+
+    def broken(data_dir, on_progress):
+        raise RuntimeError("no GPU memory")
+
+    monkeypatch.setattr(align, "available", lambda: True)
+    monkeypatch.setattr(align, "load_aligner", broken)
+    p = store.create(tone_wav)
+    jm = JobManager()
+    jid = jm.start("transcribe", run_transcription(store, p.id, FixedTranscriber(_fake_words()),
+                                                   data_dir=store.root))
+    s = wait(jm, jid)
+    assert s.state == "done", s.message
+    t = store.load(p.id).transcript
+    assert t.timing == "model" and t.words[0].start == 0.1

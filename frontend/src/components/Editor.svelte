@@ -95,6 +95,10 @@
           aria-label="Hide deleted words" title={editor.hideDeleted ? 'Show deleted words' : 'Hide deleted words'}>
           <Icon name={editor.hideDeleted ? 'eyeoff' : 'eye'} />
         </button>
+        {#if app.canSharpen}
+          <button class="btn ghost" onclick={() => app.sharpen()} disabled={!!app.job}
+            title="Line every word up with the audio so cuts land exactly on the words"><Icon name="wave" /><span class="hide-sm">Sharpen timings</span></button>
+        {/if}
         <button class="btn ghost" onclick={() => (showTranscribe = true)} title="Transcribe again"><Icon name="mic" /><span class="hide-sm">Re-transcribe</span></button>
       </div>
     {/if}

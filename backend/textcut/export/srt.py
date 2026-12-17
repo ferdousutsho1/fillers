@@ -56,8 +56,9 @@ def _group(words: list[KeptWord], sr: int, wpc: int, max_chars: int, prefix_for)
 
 
 def write_srt(transcript: Transcript, plan, sr: int, out: Path,
-              words_per_caption: int, max_chars: int, speaker_names: bool) -> Path:
-    words = kept_words(transcript, plan, sr)
+              words_per_caption: int, max_chars: int, speaker_names: bool,
+              removed: frozenset[int] | set[int] = frozenset()) -> Path:
+    words = kept_words(transcript, plan, sr, removed)
     wpc = max(1, int(words_per_caption))
 
     def prefix_for(first: KeptWord) -> str:

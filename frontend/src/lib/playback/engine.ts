@@ -3,6 +3,7 @@ import type { Range } from '../types';
 import { fadeTimes, nextKept, planSchedule, sourceAt, toSegs, type Entry } from './schedule';
 
 const CHUNK_SECONDS = 10;
+const DECLICK_SECONDS = 0.002; // matches the WAV export's inner fades at plain joins
 const LOOKAHEAD_SECONDS = 25; // keep this much decoded audio ahead; older buffers are released
 
 type Fetcher = (start: number, end: number) => Promise<ArrayBuffer>;
@@ -77,7 +78,8 @@ export class PlaybackEngine {
     if (this.ctx.state === 'suspended') await this.ctx.resume();
     if (gen !== this.generation) return; // a newer play/seek/pause happened while resuming
     this.gain!.gain.value = this.volume;
-    this.plan = planSchedule(this.segs, from, CHUNK_SECONDS * this.sampleRate, stopAt);
+    this.plan = planSchedule(this.segs, from, CHUNK_SECONDS * this.sampleRate, stopAt,
+      Math.round(DECLICK_SECONDS * this.sampleRate));
     this.next = 0;
     if (!this.plan.length) { this.loading = false; return; }
     this.playing = true;
@@ -187,6 +189,21 @@ export class PlaybackEngine {
       const f = fadeTimes(e, this.t0, sr);
       if (f.in) g.gain.setValueCurveAtTime(fadeCurve(e.fadeIn, true), f.in.start, f.in.duration);
       if (f.out) g.gain.setValueCurveAtTime(fadeCurve(e.fadeOut, false), f.out.start, f.out.duration);
+    } else if (e.declickIn || e.declickOut) {
+      // A plain join: a 2 ms ramp either side, the same as the WAV export, so a cut never clicks.
+      const g = ctx.createGain();
+      g.connect(this.gain!);
+      out = g;
+      const begin = this.t0 + e.outStart / sr;
+      const end = begin + (e.srcEnd - e.srcStart) / sr;
+      if (e.declickIn) {
+        g.gain.setValueAtTime(0, begin);
+        g.gain.linearRampToValueAtTime(1, begin + e.declickIn / sr);
+      }
+      if (e.declickOut) {
+        g.gain.setValueAtTime(1, end - e.declickOut / sr);
+        g.gain.linearRampToValueAtTime(0, end);
+      }
     }
     src.connect(out);
     src.start(Math.max(when, ctx.currentTime));

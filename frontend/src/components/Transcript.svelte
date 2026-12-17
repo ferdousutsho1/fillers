@@ -17,7 +17,7 @@
     paras.forEach((p, pi) => a.fill(pi, p.first, p.last + 1));
     return a;
   });
-  const deleted = $derived(deletedWords(words, app.keepRanges, sr));
+  const deleted = $derived(deletedWords(words, app.keepRanges, sr, app.project?.edits?.cuts ?? []));
 
   let scroller = $state<HTMLDivElement | null>(null);
   let content = $state<HTMLDivElement | null>(null);

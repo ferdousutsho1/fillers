@@ -7,6 +7,16 @@ import uuid
 from dataclasses import dataclass
 
 from .models import Cut, EditState, Word
+from .quiet import quietest, sound_span
+
+# How far a cut edge may move to find silence (seconds).
+QUIET_BEFORE_S = 0.12   # before a deleted word's start: catches an onset the timing says is later
+CONTIGUOUS_S = 0.03     # either side of a boundary between two words with no pause between them
+END_LOOK_S = 0.08       # before the kept padding ahead of the next word
+TAIL_S = 0.15           # after a removed filler: its tail rings on past its timed end
+EARLY_END_S = 0.06      # before a removed filler's timed end: it may have stopped a little sooner
+MIN_PIECE_S = 0.03      # the least of a repeated word either side of the dip between the two
+SQUEEZED_S = 0.08       # a word the aligner timed shorter than this, next to its own repeat, is misplaced
 
 Range = tuple[int, int]
 
@@ -16,21 +26,34 @@ def new_cut_id() -> str:
 
 
 def cut_for_words(words: list[Word], first: int, last: int, sr: int, total: int,
-                  padding_ms: int, origin: str) -> Cut:
+                  padding_ms: int, origin: str, env=None) -> Cut:
     """Cut removing words[first..last] and the gap after them, keeping `padding` before the next kept word.
 
     The cut starts at the first deleted word (never inside it, never before the previous word ends), so a
-    filler that follows a word with no pause is removed completely.
+    filler that follows a word with no pause is removed completely. With `env` (quiet.envelope of the
+    recording) each edge moves to the quietest moment nearby, so no word tail or onset is clipped.
     """
     if first > last:
         first, last = last, first
     pad = round(padding_ms * sr / 1000)
-    start = _cut_start(words, first, sr)
+    start = _quiet_start(words, first, sr, env) if env is not None else _cut_start(words, first, sr)
+    dip = None
     if last + 1 < len(words):
         end = round(words[last + 1].start * sr) - pad
+        dip = (_repeat_dip(words, last, env) if env is not None and _same(words[last], words[last + 1])
+               else None)
+        if dip is not None and dip * sr > start:  # the first of a misplaced repeat: end at the dip
+            end = round(dip * sr)
+        elif env is not None:
+            nxt, pad_s = words[last + 1].start, padding_ms / 1000
+            target = nxt - pad_s
+            lo = max(words[last].end, target - END_LOOK_S)
+            hi = max(lo, nxt - min(pad_s, 0.01))
+            end = round(quietest(env, lo, hi, target) * sr)
     else:
         end = total
-    end = max(end, round(words[last].end * sr))  # never keep part of a deleted word
+    if dip is None:
+        end = max(end, round(words[last].end * sr))  # never keep part of a deleted word
     start = max(0, start)
     end = min(end, total)
     if end < start:
@@ -39,26 +62,105 @@ def cut_for_words(words: list[Word], first: int, last: int, sr: int, total: int,
                word_ids=[w.id for w in words[first:last + 1]])
 
 
+def _prev_spoken(words: list[Word], first: int) -> Word | None:
+    for i in range(first - 1, -1, -1):
+        if words[i].kind == "word":
+            return words[i]
+    return None
+
+
 def _cut_start(words: list[Word], first: int, sr: int) -> int:
     """A cut starts at its first word, but never before the previous *spoken* word ends. Audio events
     (music, laughter) may overlap speech, so they don't constrain where a word's cut begins."""
     start = round(words[first].start * sr)
-    for i in range(first - 1, -1, -1):
-        if words[i].kind == "word":
-            start = max(start, round(words[i].end * sr))
-            break
+    prev = _prev_spoken(words, first)
+    if prev is not None:
+        start = max(start, round(prev.end * sr))
     return start
 
 
-def cut_for_filler(words: list[Word], first: int, last: int, sr: int, total: int) -> Cut:
+def _same(a: Word, b: Word) -> bool:
+    """Two words that sound the same ("I I", "the the"): a stutter or a repeat."""
+    norm = lambda w: "".join(ch for ch in w.text.lower() if ch.isalnum() or ch == "'")
+    return a.kind == "word" and b.kind == "word" and norm(a) == norm(b) != ""
+
+
+def _repeat_dip(words: list[Word], i: int, env) -> float | None:
+    """Where words[i] ends and its repeat words[i + 1] begins, when the aligner visibly misplaced it.
+
+    A repeat ("I I") is the aligner's blind spot: the same sounds twice, so it may squeeze one copy to
+    a sliver. Then the dip in loudness between the two copies is the real boundary. Only searched
+    between where the first copy's sound starts and the second's ends, never in silence around them.
+    """
+    a, b = words[i], words[i + 1]
+    if min(a.end - a.start, b.end - b.start) >= SQUEEZED_S:
+        return None  # both copies have a believable length: trust the aligner
+    on, off = sound_span(env, a.start, b.end)
+    lo, hi = on + MIN_PIECE_S, off - MIN_PIECE_S
+    if hi <= lo:
+        return None
+    return quietest(env, lo, hi, a.end)
+
+
+def _quiet_start(words: list[Word], first: int, sr: int, env) -> int:
+    """Where a cut starts when the recording's loudness is known: the quietest moment just before the
+    first deleted word, after the previous spoken word. Two words with no pause between them are split
+    at the quietest moment right around their shared boundary.
+
+    A repeat ("I I") is the aligner's blind spot: the same sounds twice, so it splits them almost
+    anywhere. The dip in loudness between the two is where one ends and the other begins.
+    """
+    s = words[first].start
+    prev = _prev_spoken(words, first)
+    if prev is not None and first > 0 and words[first - 1] is prev and _same(prev, words[first]):
+        dip = _repeat_dip(words, first - 1, env)
+        if dip is not None:
+            return round(dip * sr)
+    lo = max(prev.end if prev else 0.0, s - QUIET_BEFORE_S)
+    hi = s
+    if lo >= hi - 1e-6:
+        lo = max(prev.start if prev else 0.0, s - CONTIGUOUS_S)
+        hi = min(words[first].end, s + CONTIGUOUS_S)
+    return round(quietest(env, lo, hi, s) * sr)
+
+
+def cut_for_filler(words: list[Word], first: int, last: int, sr: int, total: int, env=None) -> Cut:
     """Cut removing only the filler words[first..last]; the pause after them stays."""
     if first > last:
         first, last = last, first
-    start = max(0, _cut_start(words, first, sr))
+    if env is None:
+        start = max(0, _cut_start(words, first, sr))
+        end_t = words[last].end
+    else:
+        start = max(0, _quiet_start(words, first, sr, env))
+        e = words[last].end
+        nxt = words[last + 1] if last + 1 < len(words) else None
+        dip = _repeat_dip(words, last, env) if nxt is not None and _same(words[last], nxt) else None
+        if dip is not None and dip * sr > start:  # the first of a misplaced repeat: end at the dip
+            end_t = dip
+        else:
+            limit = nxt.start if nxt is not None else total / sr
+            end_t = quietest(env, max(words[last].start, e - EARLY_END_S), max(e, min(limit, e + TAIL_S)), e)
+        if end_t * sr <= start:  # never an empty cut: fall back to the word's own end
+            end_t = max(e, start / sr)
     # At least one sample, so a filler the model gave no duration still counts as removed.
-    end = min(total, max(start + 1, round(words[last].end * sr)))
+    end = min(total, max(start + 1, round(end_t * sr)))
     return Cut(id=new_cut_id(), start=start, end=end, origin="filler",
                word_ids=[w.id for w in words[first:last + 1]])
+
+
+def removed_word_ids(edits: EditState, words: list[Word], sr: int) -> set[int]:
+    """Words a cut was made for and still touches. Such a word is removed even if its timed span pokes a
+    few ms past the cut: cut edges sit in the quietest spot, which may be just inside a word's timed edge.
+    Other words count as removed only when no audio of theirs is kept."""
+    span = {w.id: (round(w.start * sr), max(round(w.end * sr), round(w.start * sr) + 1)) for w in words}
+    out: set[int] = set()
+    for c in edits.cuts:
+        for i in c.word_ids:
+            s = span.get(i)
+            if s is not None and c.start < s[1] and c.end > s[0]:
+                out.add(i)
+    return out
 
 
 def merged_cuts(edits: EditState, total: int) -> list[Range]:

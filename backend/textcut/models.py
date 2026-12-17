@@ -27,6 +27,8 @@ class Transcript(BaseModel):
     model: str
     words: list[Word]
     speakers: dict[str, str] = Field(default_factory=dict)
+    # "aligned": word times come from the forced aligner; "model": from the speech model (older projects)
+    timing: Literal["model", "aligned"] = "model"
 
 
 class Cut(BaseModel):

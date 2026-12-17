@@ -93,6 +93,13 @@ def ensure_working_wav(project_dir: Path, info: MediaInfo) -> Path:
          "-c:a", "pcm_s24le", "-ar", str(info.sample_rate), "-ac", str(info.channels), str(tmp)]))
 
 
+def ensure_speech16k(project_dir: Path, info: MediaInfo) -> Path:
+    """Mono 16 kHz PCM of the audio: what the word aligner reads, and where cut edges look for silence."""
+    return _build_once(Path(project_dir) / "cache" / "speech16k.wav", lambda tmp: _run(
+        ["ffmpeg", "-v", "error", "-y", "-i", str(info.path), "-map", "0:a:0", "-vn",
+         "-c:a", "pcm_s16le", "-ar", "16000", "-ac", "1", str(tmp)]))
+
+
 def make_upload_audio(src: Path, out: Path) -> Path:
     """Mono 16 kHz Opus for API upload (small, plenty for speech recognition)."""
     out = Path(out)

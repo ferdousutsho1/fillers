@@ -174,3 +174,106 @@ def test_zero_length_filler_is_still_cut():
     assert (c.start, c.end) == (900, 901)
     st = EditState(cuts=[c])
     assert edits.TimeMapper(edits.keep_ranges(st, 4000)).clip(900, 901) is None
+
+
+# ---- cut edges land in the quietest spot, not at the word edge ----
+def quiet_env(loud: list[tuple[float, float]], seconds=3.0):
+    """A 5 ms loudness envelope: -80 dB everywhere except the loud spans (-20 dB)."""
+    from textcut.quiet import FRAME_S
+    import numpy as np
+    env = np.full(int(seconds / FRAME_S), -80.0, dtype=np.float32)
+    for s, e in loud:
+        env[round(s / FRAME_S):round(e / FRAME_S)] = -20.0
+    return env
+
+
+def test_cut_start_moves_before_an_early_onset():
+    # "um" really starts at 0.74 though the aligner says 0.80; A ends at 0.5
+    env = quiet_env([(0.0, 0.5), (0.74, 1.1), (1.6, 2.0)])
+    c = edits.cut_for_words(words3(), 1, 1, SR, total=3 * SR, padding_ms=30, origin="text", env=env)
+    assert 0.68 * SR <= c.start <= 0.745 * SR
+
+
+def test_cut_start_never_clips_the_previous_word_tail():
+    # A's tail rings on until 0.70 though the aligner ends it at 0.5
+    env = quiet_env([(0.0, 0.70), (0.8, 1.1), (1.6, 2.0)])
+    c = edits.cut_for_words(words3(), 1, 1, SR, total=3 * SR, padding_ms=30, origin="text", env=env)
+    assert 0.70 * SR <= c.start <= 0.8 * SR
+
+
+def test_cut_end_lands_before_an_early_next_word():
+    # B really starts at 1.52 though the aligner says 1.60
+    env = quiet_env([(0.0, 0.5), (0.8, 1.1), (1.52, 2.0)])
+    c = edits.cut_for_words(words3(), 1, 1, SR, total=3 * SR, padding_ms=30, origin="text", env=env)
+    assert c.end <= 1.52 * SR
+    assert c.end >= 1.45 * SR
+
+
+def test_filler_cut_takes_the_whole_tail_and_keeps_the_pause():
+    # the "um" rings on until 1.16 though the aligner ends it at 1.10; B starts at 1.6
+    env = quiet_env([(0.0, 0.5), (0.8, 1.16), (1.6, 2.0)])
+    c = edits.cut_for_filler(words3(), 1, 1, SR, total=3 * SR, env=env)
+    assert 1.16 * SR <= c.end <= 1.19 * SR
+    assert c.start >= 0.5 * SR
+
+
+def test_quiet_edges_without_env_are_unchanged():
+    a = edits.cut_for_words(words3(), 1, 1, SR, total=3 * SR, padding_ms=30, origin="text")
+    b = edits.cut_for_words(words3(), 1, 1, SR, total=3 * SR, padding_ms=30, origin="text", env=None)
+    assert (a.start, a.end) == (b.start, b.end)
+
+
+def stutter_words():
+    # "And I I was": the aligner squeezed the first "I" into 30 ms
+    return [Word(id=0, text="And", start=0.0, end=0.5), Word(id=1, text="I", start=0.5, end=0.53),
+            Word(id=2, text="I", start=0.53, end=0.8), Word(id=3, text="was", start=0.8, end=1.1)]
+
+
+STUTTER_ENV = [(0.0, 0.48), (0.5, 0.62), (0.66, 0.8), (0.8, 1.1)]  # the real first "I" is 0.50-0.62
+
+
+def test_removing_the_first_of_a_repeat_cuts_at_the_dip_between_them():
+    c = edits.cut_for_filler(stutter_words(), 1, 1, SR, total=3 * SR, env=quiet_env(STUTTER_ENV))
+    assert 0.48 * SR <= c.start <= 0.5 * SR
+    assert 0.62 * SR <= c.end <= 0.66 * SR
+
+
+def test_removing_the_second_of_a_repeat_starts_at_the_dip():
+    c = edits.cut_for_words(stutter_words(), 2, 2, SR, total=3 * SR, padding_ms=30, origin="text",
+                            env=quiet_env(STUTTER_ENV))
+    assert 0.62 * SR <= c.start <= 0.66 * SR
+
+
+def test_a_cut_is_never_empty():
+    # with no quiet spot anywhere, the cut still spans the word
+    env = quiet_env([(0.0, 3.0)])
+    c = edits.cut_for_filler(stutter_words(), 1, 1, SR, total=3 * SR, env=env)
+    assert c.end - c.start >= round(0.03 * SR) - 1
+
+
+def test_deleting_the_first_of_a_repeat_by_hand_ends_at_the_dip():
+    c = edits.cut_for_words(stutter_words(), 1, 1, SR, total=3 * SR, padding_ms=30, origin="text",
+                            env=quiet_env(STUTTER_ENV))
+    assert 0.62 * SR <= c.end <= 0.66 * SR
+
+
+def test_a_well_timed_repeat_ignores_the_silence_before_it():
+    # "And but but I": the aligner timed both copies well; the first starts in silence a bit early
+    words = [Word(id=0, text="And", start=0.0, end=0.4), Word(id=1, text="but", start=0.5, end=0.75),
+             Word(id=2, text="but", start=0.78, end=1.0), Word(id=3, text="I", start=1.0, end=1.2)]
+    env = quiet_env([(0.0, 0.4), (0.57, 0.75), (0.78, 1.2)])
+    env[150:156] = -60.0  # the gap between the two is breathier than the silence before them
+    c = edits.cut_for_filler(words, 1, 1, SR, total=3 * SR, env=env)
+    assert 0.75 * SR <= c.end <= 0.78 * SR
+    c2 = edits.cut_for_words(words, 2, 2, SR, total=3 * SR, padding_ms=30, origin="text", env=env)
+    assert 0.75 * SR <= c2.start <= 0.78 * SR
+
+
+def test_a_word_cut_for_counts_as_removed_even_if_an_edge_sliver_stays():
+    ws = words3()
+    c = Cut(id="c", start=round(0.8 * SR), end=round(1.07 * SR), origin="filler", word_ids=[1])  # 30 ms short
+    st = EditState(cuts=[c])
+    assert edits.removed_word_ids(st, ws, SR) == {1}
+    # a cut dragged off its word entirely no longer removes it
+    off = Cut(id="c", start=round(1.2 * SR), end=round(1.4 * SR), origin="trim", word_ids=[1])
+    assert edits.removed_word_ids(EditState(cuts=[off]), ws, SR) == set()
