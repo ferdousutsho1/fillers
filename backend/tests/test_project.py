@@ -42,10 +42,10 @@ def test_replace_phrase():
 
 
 def test_replace_keeps_surrounding_punctuation():
-    t = tr("Hi Joe Green Wood, welcome. (Green Wood)")
+    t = tr("Hi Sam Green Wood, welcome. (Green Wood)")
     t, n = corrections.replace_all(t, "Green Wood", "Greenwood")
     assert n == 2
-    assert [w.display for w in t.words] == ["Hi", "Joe", "Greenwood,", "", "welcome.", "(Greenwood)", ""]
+    assert [w.display for w in t.words] == ["Hi", "Sam", "Greenwood,", "", "welcome.", "(Greenwood)", ""]
 
 
 def test_replace_matches_corrected_text():
@@ -55,8 +55,8 @@ def test_replace_matches_corrected_text():
 
 
 def test_rename_speaker():
-    t = corrections.rename_speaker(tr(), "s0", "Joe")
-    assert t.speakers["s0"] == "Joe"
+    t = corrections.rename_speaker(tr(), "s0", "Sam")
+    assert t.speakers["s0"] == "Sam"
 
 
 # ---------- history ----------

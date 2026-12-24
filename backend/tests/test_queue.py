@@ -77,7 +77,7 @@ def test_a_waiting_job_says_so_and_can_be_cancelled(store, tone_wav):
 
 def test_cancelling_after_a_paid_transcript_arrived_keeps_it(store, tone_wav, monkeypatch):
     from textcut import align
-    monkeypatch.setattr(align, "available", lambda: True)
+    monkeypatch.setattr(align, "ready", lambda where: True)
     monkeypatch.setattr(align, "load_aligner", lambda d, p: ShiftAligner(_fake_words()))
     jm, gpu, log = JobManager(), Line(1), []
     p = store.create(tone_wav)
@@ -89,7 +89,7 @@ def test_cancelling_after_a_paid_transcript_arrived_keeps_it(store, tone_wav, mo
     t = threading.Thread(target=hold)
     t.start()
     j = jm.start("transcribe", run_transcription(store, p.id, Slow("a", log, cloud=True, seconds=0.01),
-                                                 data_dir=store.root, gpu=gpu))
+                                                 where=store.root, gpu=gpu))
     end = time.time() + 5
     while "waiting" not in jm.get(j).message.lower() and time.time() < end:
         time.sleep(0.02)
@@ -107,7 +107,7 @@ def test_running_jobs_are_listed_with_their_project_and_never_doubled(env, tone_
     log = []
     from textcut import align
     from textcut.transcribe import registry
-    monkeypatch.setattr(align, "available", lambda: False)  # never fetch the real word-timing model
+    monkeypatch.setattr(align, "ready", lambda where: False)  # never fetch the real word-timing model
     monkeypatch.setattr(registry, "make_transcriber", lambda e, m, d: Slow("a", log, seconds=0.6))
     r = client.post(f"/api/projects/{pid}/transcribe", json={"engine": "crisperwhisper", "model": "x"})
     assert [(j["id"], j["project"], j["kind"]) for j in client.get("/api/jobs").json()] == \

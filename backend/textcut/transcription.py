@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import align, media, quiet
+from .local_files import Places
 from .jobs import Cancelled, Job, Line, UserError
 from .models import EditState, MediaInfo, Transcript
 from .project_store import ProjectStore
@@ -21,7 +22,7 @@ def _turn(line: Line | None, job: Job):
     return line.turn(job) if line else contextlib.nullcontext()
 
 
-def _aligned_words(t: Transcript, pdir: Path, info: MediaInfo, data_dir: Path, job: Job,
+def _aligned_words(t: Transcript, pdir: Path, info: MediaInfo, where: Places | Path, job: Job,
                    lo: float, hi: float):
     """(words with forced-aligner timings, chunks aligned). Raises when the aligner can't run."""
     def prog(a: float, b: float):
@@ -29,7 +30,7 @@ def _aligned_words(t: Transcript, pdir: Path, info: MediaInfo, data_dir: Path, j
 
     job.progress(lo, "Preparing to line words up with the audio…")
     wav = media.ensure_speech16k(pdir, info)
-    aligner = align.load_aligner(data_dir, prog(0.0, 0.3))
+    aligner = align.load_aligner(where, prog(0.0, 0.3))
     try:
         job.check_cancel()
         audio = align.read_speech(wav)
@@ -40,14 +41,14 @@ def _aligned_words(t: Transcript, pdir: Path, info: MediaInfo, data_dir: Path, j
             close()
 
 
-def sharpen(t: Transcript, pdir: Path, info: MediaInfo, data_dir: Path | None, job: Job,
+def sharpen(t: Transcript, pdir: Path, info: MediaInfo, where: Places | Path | None, job: Job,
             lo: float, hi: float, gpu: Line | None = None) -> Transcript:
     """The transcript with forced-aligner word timings; unchanged if that isn't possible here."""
-    if data_dir is None or not align.supports(t.language) or not align.available():
+    if where is None or not align.supports(t.language) or not align.ready(where):
         return t
     try:
         with _turn(gpu, job):
-            words, ok = _aligned_words(t, pdir, info, data_dir, job, lo, hi)
+            words, ok = _aligned_words(t, pdir, info, where, job, lo, hi)
     except Cancelled:
         raise
     except Exception as e:  # the transcript is still useful with the model's own timings
@@ -59,7 +60,7 @@ def sharpen(t: Transcript, pdir: Path, info: MediaInfo, data_dir: Path | None, j
 
 
 def run_transcription(store: ProjectStore, project_id: str, transcriber: Transcriber,
-                      data_dir: Path | None = None, lock=None, versions: VersionStore | None = None,
+                      where: Places | Path | None = None, lock=None, versions: VersionStore | None = None,
                       after_save: Callable[[], None] | None = None, gpu: Line | None = None,
                       uploads: Line | None = None) -> Callable[[Job], dict]:
     """Replaces the transcript and edits. With `versions`, both the old state and the new transcript are
@@ -81,11 +82,11 @@ def run_transcription(store: ProjectStore, project_id: str, transcriber: Transcr
             job.check_cancel()
             t = t.model_copy(update={"words": normalize_words(t.words, p.media.duration)})
             if not cloud:
-                t = sharpen(t, pdir, p.media, data_dir, job, 0.76, 0.99)
+                t = sharpen(t, pdir, p.media, where, job, 0.76, 0.99)
                 job.check_cancel()
         if cloud:
             try:
-                t = sharpen(t, pdir, p.media, data_dir, job, 0.76, 0.99, gpu)
+                t = sharpen(t, pdir, p.media, where, job, 0.76, 0.99, gpu)
             except Cancelled:
                 job.cancel_event.clear()  # it's paid for: keep it, with the timings it came with
         with lock if lock is not None else contextlib.nullcontext():
@@ -101,7 +102,7 @@ def run_transcription(store: ProjectStore, project_id: str, transcriber: Transcr
     return fn
 
 
-def run_retime(store: ProjectStore, project_id: str, data_dir: Path, padding_ms: int,
+def run_retime(store: ProjectStore, project_id: str, where: Places | Path, padding_ms: int,
                lock=None, after_save: Callable[[], None] | None = None,
                gpu: Line | None = None) -> Callable[[Job], dict]:
     """Re-time an existing transcript with the forced aligner and move the word cuts to match.
@@ -114,12 +115,11 @@ def run_retime(store: ProjectStore, project_id: str, data_dir: Path, padding_ms:
             raise UserError("This project hasn't been transcribed yet.")
         if not align.supports(p.transcript.language):
             raise UserError("Sharper word timings are available for English recordings.")
-        if not align.available():
-            raise UserError("Sharper word timings need local transcription. Run setup_local_models.bat, "
-                            "then restart Fillers.")
+        if not align.ready(where):
+            raise UserError("Sharper word timing isn't available. See the Models page.")
         pdir = store.dir(project_id)
         with _turn(gpu, job):
-            words, ok = _aligned_words(p.transcript, pdir, p.media, data_dir, job, 0.0, 0.97)
+            words, ok = _aligned_words(p.transcript, pdir, p.media, where, job, 0.0, 0.97)
         if ok == 0:
             raise UserError("Couldn't line the words up with this recording.")
         times = {w.id: (w.start, w.end) for w in words}

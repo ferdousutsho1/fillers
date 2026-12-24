@@ -103,6 +103,10 @@ export interface AppConfig {
   words_per_caption: number;
   max_chars_per_line: number;
   theme: 'system' | 'dark' | 'light';
+  startup_animation: boolean;
+  check_updates: boolean;
+  paid_work: boolean;
+  setup_done: boolean;
   filler_categories: Record<string, FillerCategory>;
   precise_fcpxml_supported: boolean;
 }
@@ -130,10 +134,66 @@ export interface ModelInfo {
   engine: string;
   notes: string;
   keeps_fillers: boolean;
+  commercial: boolean; // whether paid work may use it
   installed: boolean;
   available: boolean;
   /** Set while this model is downloading, so a page opened later can follow it. */
   job_id: string | null;
+}
+
+export interface About { version: string; windows: string; graphics: string; logs: boolean }
+
+export interface Licences {
+  licence: string;
+  parts: { name: string; version: string; licence: string; url: string; text: string }[];
+}
+
+export interface VersionNotes {
+  version: string;
+  date: string; // YYYY-MM-DD, or empty
+  notes: string; // Markdown
+}
+
+export interface UpdateInfo {
+  current: string;
+  can_install: boolean; // false when running from source
+  checked: number | null; // seconds since 1970
+  error: string | null;
+  available: { version: string; size: number; page: string; notes: VersionNotes[] } | null;
+  job_id: string | null;
+  whats_new: VersionNotes[]; // since the version last seen
+}
+
+/** A row on the Models page. */
+export interface LocalModel extends ModelInfo {
+  allowed: boolean; // false when paid work rules it out
+  linked: string | null; // used from here, outside the models folder
+  lost: boolean; // linked, but no longer there
+  download_gb: number; // still to download, libraries included
+  libraries_gb: number; // libraries that go along when it's deleted
+}
+
+export interface LocalInfo {
+  root: string;
+  is_default: boolean;
+  free_gb: number | null; // null when the drive isn't connected
+  hard_drive: boolean | null; // null when Windows doesn't say
+  gpu: string | null;
+  can_install: boolean;
+  accepted: boolean;
+  to_move: boolean;
+  restart: boolean;
+  move_job: string | null;
+  models: LocalModel[];
+}
+
+export interface FoundModel {
+  id: string;
+  name: string;
+  path: string;
+  commercial: boolean;
+  allowed: boolean;
+  installed: boolean;
 }
 
 export interface VersionInfo {

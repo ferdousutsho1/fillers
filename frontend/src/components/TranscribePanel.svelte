@@ -41,7 +41,7 @@
     {#each models as m (m.id)}
       <label class="engine" class:on={engine === m.id}>
         <input type="radio" bind:group={engine} value={m.id} />
-        <span class="ename">{m.name} <span class="tag">local</span></span>
+        <span class="ename">{m.name} <span class="tag">local</span>{#if !m.commercial} <span class="tag">non-commercial use only</span>{/if}</span>
         <span class="edesc">{m.notes} {m.keeps_fillers ? '' : 'Tends to drop fillers.'} No speaker labels.</span>
       </label>
     {/each}

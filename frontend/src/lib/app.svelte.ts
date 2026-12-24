@@ -17,6 +17,8 @@ export interface Toast {
 
 class AppState {
   screen = $state<Screen>('start');
+  /** The Help window that's open. */
+  help = $state<'bug' | 'feature' | 'licences' | null>(null);
   prevScreen: Screen = 'start';
   config = $state<AppConfig | null>(null);
   themePref = $state<ThemePref>((localStorage.getItem('textcut-theme') as ThemePref) || 'system');

@@ -5,12 +5,19 @@
   import Editor from './components/Editor.svelte';
   import SettingsPage from './components/SettingsPage.svelte';
   import ModelsPage from './components/ModelsPage.svelte';
+  import Setup from './components/Setup.svelte';
   import TabBar from './components/TabBar.svelte';
+  import HelpDialog from './components/HelpDialog.svelte';
+  import UpdateDialog from './components/UpdateDialog.svelte';
+  import { updates } from './lib/updates.svelte';
   import Toasts from './components/Toasts.svelte';
 
-  onMount(() => app.init());
+  onMount(() => { void app.init(); void updates.start(); });
 </script>
 
+{#if app.config && !app.config.setup_done}
+  <Setup />
+{:else}
 <div class="app">
   <TabBar />
   <div class="screen">
@@ -25,6 +32,9 @@
     {/if}
   </div>
 </div>
+<UpdateDialog />
+<HelpDialog />
+{/if}
 <Toasts />
 
 <style>

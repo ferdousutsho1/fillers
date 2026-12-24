@@ -1,0 +1,11 @@
+name: Request a feature
+description: Something Fillers should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: What would you like, and what would it help with?
+      description: Everything here is public. Leave out client names.
+    validations:
+      required: true

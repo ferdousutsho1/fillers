@@ -1,0 +1,18 @@
+[package]
+name = "fillers-launcher"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "Fillers"
+path = "src/main.rs"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

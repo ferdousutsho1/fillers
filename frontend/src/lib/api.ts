@@ -1,5 +1,5 @@
 import type {
-  AppConfig, CutStyle, EditView, ExportRequest, ExportResult, FillerGroup, JobStatus, ModelInfo, ProjectResponse,
+  AppConfig, CutStyle, EditView, ExportRequest, ExportResult, FillerGroup, FoundModel, JobStatus, LocalInfo, ModelInfo, UpdateInfo, VersionNotes, About, Licences, ProjectResponse,
   ProjectSummary, VersionList,
 } from './types';
 
@@ -95,7 +95,24 @@ export const api = {
   openFolder: (path: string) => req<{ ok: boolean }>('POST', '/api/open-folder', { media_path: path }),
 
   models: () => req<ModelInfo[]>('GET', '/api/models'),
-  downloadModel: (mid: string) => req<{ job_id: string }>('POST', `/api/models/${mid}/download`),
+  downloadModel: (mid: string, accept = false) =>
+    req<{ job_id: string }>('POST', `/api/models/${mid}/download?accept=${accept}`),
+  about: () => req<About>('GET', '/api/about'),
+  openLogs: () => req<{ ok: boolean }>('POST', '/api/about/logs'),
+  licences: () => req<Licences>('GET', '/api/licences'),
+
+  updates: () => req<UpdateInfo>('GET', '/api/updates'),
+  checkUpdates: () => req<UpdateInfo>('POST', '/api/updates/check'),
+  installUpdate: () => req<{ job_id: string }>('POST', '/api/updates/install'),
+  updateSeen: () => req<{ ok: boolean }>('POST', '/api/updates/seen'),
+  changelog: () => req<VersionNotes[]>('GET', '/api/changelog'),
+
+  local: () => req<LocalInfo>('GET', '/api/local'),
+  setLocalFolder: (path: string, move: boolean) =>
+    req<{ root: string; job_id: string | null }>('POST', '/api/local/folder', { path, move }),
+  findModels: (path: string) => req<FoundModel[]>('POST', '/api/local/find', { path }),
+  useModels: (models: Record<string, string>, accept: boolean) =>
+    req<{ ok: boolean }>('POST', '/api/local/use', { models, accept }),
   deleteModel: (mid: string) => req<{ ok: boolean }>('DELETE', `/api/models/${mid}`),
 };
 

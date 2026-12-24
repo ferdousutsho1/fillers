@@ -4,8 +4,6 @@ from pathlib import Path
 
 import pytest
 
-SAMPLE = Path(__file__).resolve().parents[2] / "Test File" / "sample.wav"
-
 
 def _ffmpeg(*args: str) -> None:
     subprocess.run(["ffmpeg", "-v", "error", "-y", *args], check=True)
@@ -33,13 +31,6 @@ def tone_wav(fixtures_dir) -> Path:
 @pytest.fixture
 def video_mp4(fixtures_dir) -> Path:
     return fixtures_dir / "video.mp4"
-
-
-@pytest.fixture
-def sample_wav() -> Path:
-    if not SAMPLE.exists():
-        pytest.skip("sample file not present")
-    return SAMPLE
 
 
 @pytest.fixture

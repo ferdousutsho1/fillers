@@ -79,7 +79,7 @@
         {#each models as m (m.id)}
           <label class:on={engine === m.id}>
             <input type="radio" name="ta-model" checked={engine === m.id} onchange={() => choose(m.id)} />
-            <span>{m.name}<small>Free, on this PC. One project at a time.</small></span>
+            <span>{m.name}<small>Free, on this PC. One project at a time.{m.commercial ? '' : ' Non-commercial use only.'}</small></span>
           </label>
         {/each}
       </div>

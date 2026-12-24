@@ -327,7 +327,7 @@ def test_retime_sharpens_words_and_moves_word_cuts(env, tone_wav, monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(align, "available", lambda: True)
+    monkeypatch.setattr(align, "ready", lambda where: True)
     monkeypatch.setattr(align, "load_aligner", lambda data_dir, on_progress: Shift())
     r = client.post(f"/api/projects/{pid}/cut", json={"first_word": 1, "last_word": 1, "origin": "filler"})
     assert r.status_code == 200, r.text

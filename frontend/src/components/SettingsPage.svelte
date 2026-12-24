@@ -4,6 +4,7 @@
   import { editor } from '../lib/editor.svelte';
   import type { ActivateOn } from '../lib/panels';
   import type { FillerCategory } from '../lib/types';
+  import { updates } from '../lib/updates.svelte';
   import Icon from './Icon.svelte';
   import ThemeToggle from './ThemeToggle.svelte';
 
@@ -19,6 +20,21 @@
   let cats = $state<[string, FillerCategory][]>(Object.entries(c?.filler_categories ?? {}));
   let newWord = $state('');
   let saving = $state(false);
+
+  async function setPaid(on: boolean) {
+    try {
+      app.config = await api.saveConfig({ paid_work: on } as never);
+      if (app.project) app.canSharpen = false; // asked again when the project is next opened
+    } catch (e) { app.error(e); }
+  }
+
+  async function setChecks(on: boolean) {
+    try { app.config = await api.saveConfig({ check_updates: on } as never); } catch (e) { app.error(e); }
+  }
+
+  async function setAnimation(on: boolean) {
+    try { app.config = await api.saveConfig({ startup_animation: on } as never); } catch (e) { app.error(e); }
+  }
 
   async function save() {
     saving = true;
@@ -84,6 +100,14 @@
     </section>
 
     <section>
+      <h2>Offline transcription</h2>
+      <p class="muted">Models, their folder, and finding ones you already have.</p>
+      <label class="check"><input type="checkbox" checked={app.config?.paid_work} onchange={(e) => setPaid((e.target as HTMLInputElement).checked)} />
+        <span>I use Fillers for paid work<small>Leaves out CrisperWhisper and sharper word timing, which are for non-commercial use only. Cuts will be a little less exact.</small></span></label>
+      <button class="btn" onclick={() => app.go('models')}><Icon name="chip" size={14} />Models and folder</button>
+    </section>
+
+    <section>
       <h2>Editing</h2>
       <div class="grid three">
         <div>
@@ -113,6 +137,15 @@
             <option value="dark">Black</option>
             <option value="light">White</option>
           </select>
+        </div>
+        <div>
+          <label class="lbl" for="anim">Starting animation</label>
+          <select id="anim" class="field" value={app.config?.startup_animation === false ? 'off' : 'on'}
+            onchange={(e) => setAnimation((e.target as HTMLSelectElement).value === 'on')}>
+            <option value="on">Play when the app opens</option>
+            <option value="off">Off</option>
+          </select>
+          <p class="hint">Click anywhere during it to skip.</p>
         </div>
         <div>
           <label class="lbl" for="actv">Active panel</label>
@@ -160,6 +193,17 @@
       </div>
     </section>
 
+    <section>
+      <h2>Updates</h2>
+      <p class="muted">You have version {updates.info?.current ?? '…'}.</p>
+      <label class="check"><input type="checkbox" checked={app.config?.check_updates} onchange={(e) => setChecks((e.target as HTMLInputElement).checked)} />
+        <span>Look for updates when Fillers opens, and once a day<small>Asks GitHub for the latest version. Nothing about you or your projects is sent, and nothing installs until you choose Update.</small></span></label>
+      <div class="row">
+        <button class="btn" onclick={() => updates.check()} disabled={updates.checking}>{updates.checking ? 'Checking…' : 'Check for updates'}</button>
+        <button class="btn" onclick={() => (updates.showing = 'all')}>Changelog</button>
+      </div>
+    </section>
+
     <div class="save">
       <button class="btn accent" onclick={save} disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</button>
     </div>
@@ -177,6 +221,9 @@
   .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; margin-top: 14px; }
   .grid.three { grid-template-columns: repeat(3, 1fr); }
   .row { display: flex; gap: 8px; }
+  .check { display: flex; gap: 10px; margin: 0 0 16px; max-width: 60ch; cursor: pointer; }
+  .check input { accent-color: var(--accent); margin-top: 3px; }
+  .check small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
   .hint { font-size: 11.5px; color: var(--muted); margin: 6px 0 0; }
   .ok { color: var(--text); font-size: 11px; margin-left: 6px; }
   .cats { list-style: none; padding: 0; margin: 0 0 12px; border: 1px solid var(--line); border-radius: var(--r-md); }

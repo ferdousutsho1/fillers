@@ -9,3 +9,6 @@ Test File/
 *.egg-info/
 resolve-test/
 .dev-data/
+packaging/.cache/
+packaging/dist/
+packaging/launcher/target/

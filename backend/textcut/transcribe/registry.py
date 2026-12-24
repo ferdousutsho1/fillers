@@ -1,30 +1,17 @@
-"""Local model catalog: download, list, delete, and build transcribers. Runs on faster-whisper (no PyTorch)."""
+"""Local model catalog: download, list, delete, and build transcribers."""
 from __future__ import annotations
 
 import importlib.util
-import shutil
-import threading
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Literal
 
 from pydantic import BaseModel
 
-from ..jobs import UserError
-
-COMPLETE_MARKER = ".textcut-complete"
-POLL_SECONDS = 1.0
-
-
-def _dir_size(d: Path) -> int:
-    total = 0
-    for p in Path(d).rglob("*"):
-        try:
-            if p.is_file():
-                total += p.stat().st_size
-        except OSError:
-            pass
-    return total
-
+from .. import packs
+from ..fetch import Meter, client, fetch, need_space, remaining
+from ..jobs import Job, UserError
+from ..local_files import MARKER as COMPLETE_MARKER
+from ..local_files import Places, manifest, model_ready
 
 Engine = Literal["crisperwhisper", "faster-whisper"]
 
@@ -43,11 +30,11 @@ class ModelSpec(BaseModel):
     hf_repo: str
     notes: str
     keeps_fillers: bool
+    commercial: bool = False  # whether paid work may use it
     initial_prompt: str | None = None
 
 
-_CW_NOTES = ("Writes down every um, uh, stumble and sound like laughter, so you can cut them. "
-             "Non-commercial licence (fine for personal use).")
+_CW_NOTES = ("Writes down every um, uh, stumble and sound like laughter, so you can cut them.")
 
 CATALOG: list[ModelSpec] = [
     ModelSpec(id="crisperwhisper", name="CrisperWhisper 2.0 large", size_gb=3.1, engine="crisperwhisper",
@@ -57,30 +44,32 @@ CATALOG: list[ModelSpec] = [
               notes="Near-large quality at half the size. " + _CW_NOTES),
     ModelSpec(id="faster-whisper-large-v3", name="Whisper large-v3", size_gb=3.1, engine="faster-whisper",
               hf_repo="Systran/faster-whisper-large-v3",
-              keeps_fillers=False,
+              keeps_fillers=False, commercial=True,
               notes="Fast and accurate on clean speech.",
               # Nudges Whisper to write fillers instead of cleaning them up.
               initial_prompt="Umm, let me think, uh, like, hmm. Okay, so, um, here's what I, uh, mean."),
 ]
 
+# Not a transcriber: lines words up with the sound, for every English transcript.
+TIMING = ModelSpec(id="nyra-aligner-en", name="Sharper word timing", size_gb=1.3, engine="crisperwhisper",
+                   hf_repo="nyralabs/nyra_forced_aligner_en", keeps_fillers=False,
+                   notes="Makes cuts land exactly on the words, whichever model transcribed them. English only. "
+                         "Comes with CrisperWhisper.")
+
 
 def spec(model_id: str) -> ModelSpec:
-    for m in CATALOG:
+    for m in [*CATALOG, TIMING]:
         if m.id == model_id:
             return m
     raise ValueError(f"Unknown local model: {model_id}")
 
 
-def models_root(data_dir: Path) -> Path:
-    return Path(data_dir) / "models"
+def model_dir(where: Places | Path, model_id: str) -> Path:
+    return Places.of(where).model(model_id)
 
 
-def model_dir(data_dir: Path, model_id: str) -> Path:
-    return models_root(data_dir) / model_id
-
-
-def installed(data_dir: Path) -> list[str]:
-    return [m.id for m in CATALOG if (model_dir(data_dir, m.id) / COMPLETE_MARKER).exists()]
+def installed(where: Places | Path) -> list[str]:
+    return [m.id for m in CATALOG if model_ready(Places.of(where), m.id)]
 
 
 def _has(module: str) -> bool:
@@ -91,112 +80,66 @@ def runtime_available(engine: str) -> bool:
     return all(_has(n) for n in ENGINE_MODULES[engine])
 
 
-def _snapshot_download():
-    from huggingface_hub import snapshot_download
-    return snapshot_download
+def usable(where: Places | Path, s: ModelSpec) -> bool:
+    """False for models whose licence rules out what this person does with Fillers."""
+    return s.commercial or not Places.of(where).paid_work
 
 
-class _Discard:
-    def write(self, s: str) -> int:
-        return len(s)
-
-    def flush(self) -> None:
-        pass
-
-
-def _byte_tracker() -> tuple[type, list]:
-    """A silent progress-bar class for huggingface_hub that remembers its byte bars.
-
-    The Xet downloader fills the model file out of order, so the file's size on disk says little
-    about progress; the library's own count of bytes written is the reliable measure.
-    """
-    from huggingface_hub.utils import tqdm as hf_tqdm
-
-    bars: list = []
-
-    class Tracker(hf_tqdm):
-        def __init__(self, *args, **kwargs):
-            kwargs.pop("name", None)
-            kwargs.update(disable=False, file=_Discard())
-            super(hf_tqdm, self).__init__(*args, **kwargs)  # skip hf's "progress bars disabled" switch
-            if kwargs.get("unit") == "B":
-                bars.append(self)
-
-    return Tracker, bars
-
-
-def _bytes_written(bars: list) -> tuple[float, float] | None:
-    """(bytes done, total bytes), or None before the library has made its byte bars.
-
-    Done is the furthest of bytes received and bytes written: Xet writes to disk in large late
-    bursts, so received bytes lead for most of the download. The total comes from the
-    reconstruction bar (the real file sizes); the transfer bar's total is only an estimate.
-    """
-    if not bars:
-        return None
-    sizes = next((b for b in bars if str(b.desc).startswith("Reconstruct")), bars[0])
-    return float(max(b.n or 0 for b in bars)), float(sizes.total or 0)
-
-
-def download(data_dir: Path, model_id: str, on_progress: Callable[[float, str], None]) -> None:
+def _wants(places: Places, model_id: str) -> tuple[list[str], str | None]:
+    """The models and library pack still missing before `model_id` works."""
     s = spec(model_id)
-    download_repo(s.hf_repo, model_dir(data_dir, model_id), s.name, s.size_gb, on_progress)
+    ids = [model_id] if s.commercial or model_id == TIMING.id else [model_id, TIMING.id]
+    missing = [i for i in ids if not model_ready(places, i)]
+    pack = packs.PACK_FOR[s.engine]
+    return missing, None if runtime_available(s.engine) or not packs.supported() else pack
 
 
-def download_repo(repo: str, d: Path, name: str, size_gb: float,
-                  on_progress: Callable[[float, str], None]) -> None:
-    """Download a Hugging Face repo into `d` with byte-accurate progress; marks it complete at the end."""
-    d = Path(d)
-    d.mkdir(parents=True, exist_ok=True)
-    on_progress(0.05, f"Downloading {name} (~{size_gb:g} GB)…")
-    result: dict = {}
-    tracker, bars = _byte_tracker()
-
-    def run():
-        try:
-            _snapshot_download()(repo_id=repo, local_dir=str(d), tqdm_class=tracker)
-        except Exception as e:  # reported below
-            result["error"] = e
-
-    t = threading.Thread(target=run, daemon=True)
-    t.start()
-    expected = size_gb * 1e9
-    last = 0.05
-    while t.is_alive():
-        t.join(POLL_SECONDS)
-        written = _bytes_written(bars)
-        if written is None:
-            done, total = _dir_size(d), expected
-        else:
-            done, total = written
-            if total < 0.5 * expected:  # totals arrive file by file; don't trust a partial one
-                total = expected
-        done = min(done, total)
-        frac = min(0.97, max(last, 0.05 + 0.92 * done / total))
-        last = frac
-        on_progress(frac, f"Downloading {name}… {done / 1e9:.1f} of {total / 1e9:.1f} GB")
-    if "error" in result:
-        e = result["error"]
-        raise UserError(f"Download of {name} failed: {type(e).__name__}: {e}"[:400])
-    (d / COMPLETE_MARKER).write_text("ok")
-    on_progress(1.0, f"{name[0].upper() + name[1:]} ready")
+def download_size(where: Places | Path, model_id: str) -> int:
+    """Bytes left to fetch, libraries included."""
+    places = Places.of(where)
+    missing, pack = _wants(places, model_id)
+    return (sum(remaining(manifest()["models"][i]["files"], lambda f, i=i: places.model(i) / f["path"]) for i in missing)
+            + (packs.download_size(places, pack) if pack else 0))
 
 
-def delete(data_dir: Path, model_id: str) -> None:
-    spec(model_id)
-    shutil.rmtree(model_dir(data_dir, model_id), ignore_errors=True)
+def download(where: Places | Path, model_id: str, job: Job) -> None:
+    """Fetch a model and whatever it needs to run. Stopping keeps what has arrived."""
+    places = Places.of(where)
+    s = spec(model_id)
+    if not usable(places, s):
+        raise UserError(f"{s.name} is for non-commercial use only, and Fillers is set up for paid work.")
+    for mid in [m for m in _wants(places, model_id)[0] if m in places.linked]:
+        raise UserError(f"{spec(mid).name} isn't at {places.linked[mid]} any more. Find it again, or stop using "
+                        "that copy and download a new one.")
+    missing, pack = _wants(places, model_id)
+    meter = Meter(job, s.name if missing else f"the libraries for {s.name}", download_size(places, model_id))
+    models_left = sum(remaining(manifest()["models"][i]["files"], lambda f, i=i: places.model(i) / f["path"])
+                      for i in missing)
+    need_space(places.root, models_left + (packs.disk_size(places, pack) if pack else 0))
+    if pack:
+        packs.install(places, pack, meter)
+        packs.activate(places)
+    with client() as web:
+        for mid in missing:
+            d = places.model(mid)
+            for f in manifest()["models"][mid]["files"]:
+                fetch(web, f["url"], d / f["path"], f["size"], f["sha256"], meter)
+            (d / COMPLETE_MARKER).write_text("ok")
+    job.progress(1.0, f"{s.name} is ready")
 
 
-def make_transcriber(engine: str, model: str | None, data_dir: Path):
+def make_transcriber(engine: str, model: str | None, where: Places | Path):
     s = spec(model or "")
-    if engine != s.engine:
+    if s not in CATALOG or engine != s.engine:
         raise ValueError(f"Model {s.id} runs on {s.engine}, not {engine}")
-    if s.id not in installed(data_dir):
+    if not usable(where, s):
+        raise ValueError(f"{s.name} is for non-commercial use only, and Fillers is set up for paid work.")
+    if s.id not in installed(where):
         raise ValueError(f"{s.name} is not downloaded yet. Get it on the Models page.")
     if not runtime_available(s.engine):
-        raise ValueError("Local transcription isn't installed. Run setup_local_models.bat first.")
+        raise ValueError("The libraries for local transcription are missing. Get them on the Models page.")
     if s.engine == "crisperwhisper":
         from .local_crisper import CrisperTranscriber
-        return CrisperTranscriber(s, model_dir(data_dir, s.id))
+        return CrisperTranscriber(s, model_dir(where, s.id))
     from .local_faster_whisper import FasterWhisperTranscriber
-    return FasterWhisperTranscriber(s, model_dir(data_dir, s.id))
+    return FasterWhisperTranscriber(s, model_dir(where, s.id))

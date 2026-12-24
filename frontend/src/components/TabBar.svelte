@@ -4,6 +4,8 @@
   import { app } from '../lib/app.svelte';
   import { duration } from '../lib/format';
   import type { ProjectSummary } from '../lib/types';
+  import { updates } from '../lib/updates.svelte';
+  import HelpMenu from './HelpMenu.svelte';
   import Icon from './Icon.svelte';
   import TranscribeAll from './TranscribeAll.svelte';
 
@@ -42,7 +44,7 @@
 
 <nav class="bar" aria-label="Open projects">
   <button class="home" class:on={app.screen === 'start'} onclick={() => app.home()} aria-label="Main menu" title="Main menu">
-    <span class="f" aria-hidden="true">F</span>
+    <svg class="f" viewBox="240 250 790 770" aria-hidden="true"><path fill="currentColor" d="M413.6 262H1017.1L977.8 446H637.4L614.5 558H754L324.2 682.7Z"/><path fill="#fe3a0a" d="M320.5 714.5L912.2 544L870.3 741H572.4L514.2 1009H254.2Z"/></svg>
   </button>
 
   <div class="strip" bind:this={strip}>
@@ -85,6 +87,12 @@
   </div>
 
   <div class="gap"></div>
+  {#if updates.info?.available}
+    <button class="update" onclick={() => (updates.showing = 'update')} title="See what's new and update">
+      {updates.job ? `Updating… ${Math.round(updates.job.progress * 100)}%` : `${updates.info.available.version} is available`}
+    </button>
+  {/if}
+  <HelpMenu />
   {#if app.tabs.length}<TranscribeAll />{/if}
 </nav>
 
@@ -92,8 +100,10 @@
   .bar { position: relative; z-index: 25; display: flex; align-items: stretch; min-width: 0; padding-right: 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
   .home { flex: none; width: 48px; border: 0; border-right: 1px solid var(--line); background: none; }
   .home:hover, .home.on { background: var(--hover); }
-  .f { position: relative; font: 500 18px/1 var(--font-mono); }
-  .f::after { content: ''; position: absolute; left: -3px; right: -3px; top: 58%; height: 2px; background: var(--accent); border-radius: 1px; }
+  .f { display: block; width: 19px; height: 19px; margin: auto; }
+
+  .update { flex: none; align-self: center; height: 26px; padding: 0 11px; margin-right: 8px; border: 1px solid var(--accent); border-radius: var(--r-md); background: none; color: var(--accent); font-weight: 500; font-size: 12.5px; white-space: nowrap; }
+  .update:hover { background: var(--accent-soft); }
 
   .strip { flex: 0 1 auto; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; }
   .tab { flex: 0 1 200px; width: 200px; min-width: 38px; container-type: inline-size; border-right: 1px solid var(--line); }

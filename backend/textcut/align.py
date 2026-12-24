@@ -21,7 +21,8 @@ from typing import Callable
 
 import numpy as np
 
-from .jobs import Cancelled
+from .jobs import Cancelled, UserError
+from .local_files import Places, model_ready
 from .models import EditState, Word
 
 log = logging.getLogger(__name__)
@@ -29,10 +30,6 @@ log = logging.getLogger(__name__)
 SR = 16000
 MIN_CHUNK_S = 20.0
 MAX_CHUNK_S = 60.0
-ALIGNER_REPO = "nyralabs/nyra_forced_aligner_en"
-ALIGNER_NAME = "the word-timing model"
-ALIGNER_DIR = "nyra-aligner-en"
-ALIGNER_GB = 1.2
 
 _FILLERS = {"um", "uh", "hm", "mm", "er", "ah", "eh", "uhm", "hmm", "mhm"}
 _NORM = re.compile(r"[^a-z0-9\[\]]+")
@@ -45,6 +42,13 @@ def supports(language: str) -> bool:
 def available() -> bool:
     """Whether the aligner's libraries are installed (they come with local transcription)."""
     return all(importlib.util.find_spec(m) is not None for m in ("nyra_align", "torch", "espeakng_loader"))
+
+
+def ready(where: "Places | Path") -> bool:
+    """Whether word timing can and may be used here."""
+    from .transcribe.registry import TIMING
+    places = Places.of(where)
+    return not places.paid_work and available() and model_ready(places, TIMING.id)
 
 
 def token(w: Word) -> str:
@@ -168,23 +172,15 @@ def retime_cuts(edits: EditState, words: list[Word], sr: int, total: int, paddin
 
 # ---------- the real aligner ----------
 
-def aligner_dir(data_dir: Path) -> Path:
-    from .transcribe.registry import models_root
-    return models_root(data_dir) / ALIGNER_DIR
-
-
-def aligner_installed(data_dir: Path) -> bool:
-    from .transcribe.registry import COMPLETE_MARKER
-    return (aligner_dir(data_dir) / COMPLETE_MARKER).exists()
-
-
-def ensure_aligner(data_dir: Path, on_progress: Callable[[float, str], None]) -> Path:
-    """The aligner model folder, downloaded once (~1.2 GB) the first time it's needed."""
-    d = aligner_dir(data_dir)
-    if not aligner_installed(data_dir):
-        from .transcribe.registry import download_repo
-        download_repo(ALIGNER_REPO, d, ALIGNER_NAME, ALIGNER_GB, on_progress)
-    return d
+def _model(where: "Places | Path") -> Path:
+    """The aligner's folder. Everything that loads it comes through here, so paid work can never use it."""
+    from .transcribe.registry import TIMING
+    places = Places.of(where)
+    if places.paid_work:
+        raise UserError("Sharper word timing is for non-commercial use only, and Fillers is set up for paid work.")
+    if not model_ready(places, TIMING.id):
+        raise UserError("Sharper word timing isn't downloaded yet. Get it on the Models page.")
+    return places.model(TIMING.id)
 
 
 @contextlib.contextmanager
@@ -238,9 +234,9 @@ class _Aligner:
             pass
 
 
-def load_aligner(data_dir: Path, on_progress: Callable[[float, str], None]):
+def load_aligner(where: "Places | Path", on_progress: Callable[[float, str], None]):
     """The English forced aligner, on the GPU when there is one."""
-    d = ensure_aligner(data_dir, on_progress)
+    d = _model(where)
     on_progress(0.0, "Loading the word-timing model…")
     _prepare_espeak()
     import torch

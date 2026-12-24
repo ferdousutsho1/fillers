@@ -14,7 +14,7 @@ def test_catalog_ids():
     assert cw.engine == "crisperwhisper"
     assert registry.spec("crisperwhisper-medium").hf_repo == "nyralabs/CrisperWhisper2.0_medium"
     assert registry.spec("faster-whisper-large-v3").engine == "faster-whisper"
-    assert "non-commercial" in cw.notes.lower()
+    assert {m.id for m in [*registry.CATALOG, registry.TIMING] if m.commercial} == {"faster-whisper-large-v3"}
 
 
 def test_runtime_checked_per_engine(monkeypatch):
@@ -35,131 +35,6 @@ def test_installed_reflects_folders(tmp_path):
     assert registry.installed(tmp_path) == []  # incomplete download doesn't count
     (d / registry.COMPLETE_MARKER).write_text("ok")
     assert registry.installed(tmp_path) == ["crisperwhisper"]
-
-
-def test_delete_removes_folder(tmp_path):
-    d = registry.model_dir(tmp_path, "crisperwhisper")
-    d.mkdir(parents=True)
-    (d / registry.COMPLETE_MARKER).write_text("ok")
-    registry.delete(tmp_path, "crisperwhisper")
-    assert not d.exists()
-
-
-def test_download_marks_complete(tmp_path, monkeypatch):
-    calls = {}
-
-    def fake_snapshot(repo_id, local_dir, **kw):
-        calls.setdefault("repos", []).append(repo_id)
-        (tmp_path / "models" / "crisperwhisper" / "model.bin").write_text("x")
-        return str(local_dir)
-
-    monkeypatch.setattr(registry, "_snapshot_download", lambda: fake_snapshot)
-    registry.download(tmp_path, "crisperwhisper", lambda f, m: None)
-    assert calls["repos"][0] == "nyralabs/CrisperWhisper2.0_large"
-    assert registry.installed(tmp_path) == ["crisperwhisper"]
-
-
-def test_crisper_download_is_model_only(tmp_path, monkeypatch):
-    got = []
-
-    def fake_snapshot(repo_id, local_dir, **kw):
-        got.append((repo_id, local_dir))
-        return str(local_dir)
-
-    monkeypatch.setattr(registry, "_snapshot_download", lambda: fake_snapshot)
-    registry.download(tmp_path, "crisperwhisper-medium", lambda f, m: None)
-    d = registry.model_dir(tmp_path, "crisperwhisper-medium")
-    assert got == [("nyralabs/CrisperWhisper2.0_medium", str(d))]
-
-
-def test_download_reports_growing_progress(tmp_path, monkeypatch):
-    import time
-    d = tmp_path / "models" / "crisperwhisper"
-
-    def slow_snapshot(repo_id, local_dir, **kw):
-        for i in range(3):
-            (d / f"part{i}.bin").write_bytes(b"x" * 1_000_000)
-            time.sleep(0.5)
-        return str(local_dir)
-
-    monkeypatch.setattr(registry, "_snapshot_download", lambda: slow_snapshot)
-    monkeypatch.setattr(registry, "POLL_SECONDS", 0.2)
-    seen = []
-    registry.download(tmp_path, "crisperwhisper", lambda f, m: seen.append(f))
-    mids = [f for f in seen if 0.05 < f < 1.0]
-    assert len(mids) >= 2 and mids == sorted(mids)
-
-
-def test_download_progress_comes_from_library_bytes(tmp_path, monkeypatch):
-    """Xet writes the file out of order, so progress must come from huggingface_hub's own byte count."""
-    import time
-
-    def snapshot(repo_id, local_dir, tqdm_class=None, **kw):
-        # Mirrors snapshot_download: a file-count bar plus a byte bar fed by every file.
-        files = tqdm_class(total=2, desc="Fetching 2 files")
-        bar = tqdm_class(total=0, initial=0, unit="B", unit_scale=True, desc="Reconstructing")
-        bar.total = 3_000_000_000
-        for _ in range(3):
-            bar.update(1_000_000_000)
-            time.sleep(0.4)
-        files.close()
-        bar.close()
-        return str(local_dir)
-
-    monkeypatch.setattr(registry, "_snapshot_download", lambda: snapshot)
-    monkeypatch.setattr(registry, "POLL_SECONDS", 0.1)
-    seen = []
-    registry.download(tmp_path, "crisperwhisper", lambda f, m: seen.append((f, m)))
-    msgs = [m for _, m in seen]
-    assert any("1.0 of 3.0 GB" in m for m in msgs)
-    assert any("2.0 of 3.0 GB" in m for m in msgs)
-    mids = [f for f, _ in seen if 0.05 < f < 1.0]
-    assert mids == sorted(mids) and mids[-1] > 0.6
-
-
-def test_download_progress_follows_received_bytes(tmp_path, monkeypatch):
-    """Xet flushes to disk in big late bursts; bytes received show the real progress meanwhile."""
-    import time
-
-    def snapshot(repo_id, local_dir, tqdm_class=None, **kw):
-        transfer = tqdm_class(total=0, initial=0, unit="B", unit_scale=True, desc="Downloading bytes")
-        written = tqdm_class(total=0, initial=0, unit="B", unit_scale=True, desc="Reconstructing (incomplete total...)")
-        written.total = 1_500_000_000
-        for _ in range(2):
-            transfer.total = transfer.n + 600_000_000
-            transfer.update(500_000_000)  # arrives over the network, nothing written yet
-            time.sleep(0.4)
-        written.update(1_500_000_000)
-        return str(local_dir)
-
-    monkeypatch.setattr(registry, "_snapshot_download", lambda: snapshot)
-    monkeypatch.setattr(registry, "POLL_SECONDS", 0.1)
-    seen = []
-    registry.download(tmp_path, "crisperwhisper-medium", lambda f, m: seen.append(m))
-    assert any("0.5 of 1.5 GB" in m for m in seen)
-    assert any("1.0 of 1.5 GB" in m for m in seen)
-
-
-def test_running_download_is_listed_and_reused(tmp_path, monkeypatch):
-    import threading
-    release = threading.Event()
-
-    def snapshot(repo_id, local_dir, **kw):
-        release.wait(5)
-        return str(local_dir)
-
-    monkeypatch.setattr(registry, "runtime_available", lambda engine: True)
-    monkeypatch.setattr(registry, "_snapshot_download", lambda: snapshot)
-    cfg = AppConfig(data_dir=tmp_path)
-    save_config(cfg, tmp_path / "c.json")
-    client = TestClient(create_app(config_path=tmp_path / "c.json"), base_url="http://127.0.0.1",
-                        headers={"X-TextCut": "1"})
-    first = client.post("/api/models/crisperwhisper/download").json()["job_id"]
-    listed = {m["id"]: m.get("job_id") for m in client.get("/api/models").json()}
-    assert listed["crisperwhisper"] == first and listed["crisperwhisper-medium"] is None
-    # A page opened later gets the same download instead of an error or a second copy.
-    assert client.post("/api/models/crisperwhisper/download").json()["job_id"] == first
-    release.set()
 
 
 def test_unknown_model_rejected(tmp_path):

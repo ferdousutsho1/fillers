@@ -1,0 +1,24 @@
+name: Report a bug
+description: Something in Fillers doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Everything here is public. Leave out client names, transcripts and API keys.
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: Your PC
+      description: Fillers fills this in when you use Help > Report a bug. Otherwise, the Fillers version, Windows version and graphics card.
+  - type: textarea
+    id: more
+    attributes:
+      label: Screenshots or a log
+      description: "Drag them in here. The log is in Help > Report a bug > Open log folder. It can contain file names, so look through it first."

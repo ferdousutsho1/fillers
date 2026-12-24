@@ -157,11 +157,11 @@ def _fake_words():
 def test_transcription_sharpens_word_timings(store, tone_wav, monkeypatch):
     from textcut import align
     words = _fake_words()
-    monkeypatch.setattr(align, "available", lambda: True)
+    monkeypatch.setattr(align, "ready", lambda where: True)
     monkeypatch.setattr(align, "load_aligner", lambda data_dir, on_progress: ShiftAligner(words))
     p = store.create(tone_wav)
     jm = JobManager()
-    jid = jm.start("transcribe", run_transcription(store, p.id, FixedTranscriber(words), data_dir=store.root))
+    jid = jm.start("transcribe", run_transcription(store, p.id, FixedTranscriber(words), where=store.root))
     s = wait(jm, jid)
     assert s.state == "done", s.message
     t = store.load(p.id).transcript
@@ -175,12 +175,12 @@ def test_transcription_still_saves_when_alignment_fails(store, tone_wav, monkeyp
     def broken(data_dir, on_progress):
         raise RuntimeError("no GPU memory")
 
-    monkeypatch.setattr(align, "available", lambda: True)
+    monkeypatch.setattr(align, "ready", lambda where: True)
     monkeypatch.setattr(align, "load_aligner", broken)
     p = store.create(tone_wav)
     jm = JobManager()
     jid = jm.start("transcribe", run_transcription(store, p.id, FixedTranscriber(_fake_words()),
-                                                   data_dir=store.root))
+                                                   where=store.root))
     s = wait(jm, jid)
     assert s.state == "done", s.message
     t = store.load(p.id).transcript

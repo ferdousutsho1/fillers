@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Literal
@@ -13,7 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 
-from . import align, corrections, edits as E, media, quiet
+from . import __version__, align, corrections, edits as E, fetch, local_files, media, packs, quiet, updates
+from . import about as about_info
 from .config import AppConfig, config_path as default_config_path, load_config, save_config
 from .export import fcpxml as fcpxml_mod
 from .export.srt import write_srt
@@ -23,6 +25,7 @@ from .export.wav import render_plan
 from .fillers import find_fillers
 from .history import History, ProjectState
 from .jobs import JobManager, Line
+from .local_files import Places
 from .models import Cut, EditState, Project
 from .project_store import ProjectStore
 from .transcription import run_retime, run_transcription
@@ -38,15 +41,40 @@ class State:
     def __init__(self, config_path: Path):
         self.config_path = config_path
         self.cfg: AppConfig = load_config(config_path)
+        self.places = Places(lambda: self.cfg)
         self.store = ProjectStore(self.cfg.data_dir / "projects")
         self.versions = VersionStore(self.store, self.count_fillers)
         self.jobs = JobManager()
         self.gpu = Line(1)  # local models and word timings: one at a time
+        self.downloads = Line(1)  # offline downloads share libraries, so one at a time
         self.uploads = Line(4)  # cloud transcriptions at once (ElevenLabs limits how many it accepts)
         self.histories: dict[str, History] = {}
         self.envelopes: dict = {}
         self.locks: dict[str, threading.Lock] = {}
         self._glock = threading.Lock()
+
+    def configure(self, **changes) -> None:
+        """Change settings and save them."""
+        self.cfg = AppConfig.model_validate({**self.cfg.model_dump(), **changes})
+        save_config(self.cfg, self.config_path)
+
+    def tidy(self) -> None:
+        """Delete folders that were moved or removed while still in use. A complete one is never deleted."""
+        left = [d for d in map(Path, self.cfg.leftovers)
+                if d.parent.name in ("models", "libraries") and not (d / local_files.MARKER).exists()
+                and not local_files.remove_tree(d)]
+        if [str(d) for d in left] != self.cfg.leftovers:
+            self.configure(leftovers=[str(d) for d in left])
+
+    def discard(self, dirs) -> None:
+        """Delete model or library folders; whatever is in use goes at the next start."""
+        left = []
+        for d in map(Path, dirs):
+            (d / local_files.MARKER).unlink(missing_ok=True)
+            if d.exists() and not local_files.remove_tree(d):
+                left.append(str(d))
+        if left:
+            self.configure(leftovers=[*self.cfg.leftovers, *left])
 
     def count_fillers(self, t) -> int:
         cats = {k: c for k, c in self.cfg.filler_categories.items() if c.default_on}
@@ -121,7 +149,21 @@ class ConfigUpdate(BaseModel):
     words_per_caption: int | None = None
     max_chars_per_line: int | None = None
     theme: Literal["system", "dark", "light"] | None = None
+    startup_animation: bool | None = None
+    check_updates: bool | None = None
+    paid_work: bool | None = None
+    setup_done: bool | None = None
     filler_categories: dict | None = None
+
+
+class FolderReq(BaseModel):
+    path: str
+    move: bool = True
+
+
+class UseReq(BaseModel):
+    models: dict[str, str]
+    accept: bool = False
 
 
 class NewProject(BaseModel):
@@ -206,10 +248,17 @@ class ExportReq(BaseModel):
     speaker_names: bool = False
 
 
-def create_app(config_path: Path | None = None) -> FastAPI:
+def create_app(config_path: Path | None = None, window=None) -> FastAPI:
+    """`window` is the app's own window (desktop.AppWindow); without one Fillers runs in a browser."""
     app = FastAPI(title="Fillers")
     S = State(config_path or default_config_path())
     app.state.textcut = S
+    install_root = os.environ.get("FILLERS_ROOT") if window else None
+    U = updates.Updates(lambda: S.cfg.data_dir, Path(install_root) if install_root else None,
+                        lambda: S.cfg.check_updates)
+    app.state.updates = U
+    S.tidy()
+    packs.activate(S.places)
 
     # Local-only safety: other websites open in the browser must not drive this server.
     # - Host check stops DNS-rebinding pages from reading data.
@@ -227,6 +276,75 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     async def value_error(_: Request, exc: ValueError):
         return JSONResponse(status_code=400, content={"detail": str(exc)})
 
+    # ---------- the app itself ----------
+    def pick(kind: str):
+        return window.pick(kind) if window else _native_dialog(kind)
+
+    @app.get("/api/app")
+    def about():
+        return {"name": "fillers", "version": __version__, "windowed": window is not None}
+
+    @app.post("/api/window/focus")
+    def focus_window():
+        if window:
+            window.focus()
+        return {"focused": window is not None}
+
+    # ---------- help ----------
+    @app.get("/api/about")
+    def get_about():
+        return {"version": __version__, "windows": about_info.windows(), "graphics": about_info.graphics(),
+                "logs": (S.cfg.data_dir / "logs").is_dir()}
+
+    @app.post("/api/about/logs")
+    def open_logs():
+        folder = S.cfg.data_dir / "logs"
+        if not folder.is_dir():
+            raise HTTPException(404, "There is no log yet.")
+        os.startfile(folder)
+        return {"ok": True}
+
+    @app.get("/api/licences")
+    def licences():
+        return {"licence": about_info.licence(), "parts": about_info.parts()}
+
+    # ---------- updates ----------
+    def update_view() -> dict:
+        a = U.available
+        running = S.jobs.running("update")
+        return {"current": __version__, "can_install": U.root is not None, "checked": U.checked, "error": U.error,
+                "available": a and {k: a[k] for k in ("version", "size", "page", "notes")},
+                "job_id": running[0].id if running else None,
+                "whats_new": updates.between(updates.changelog(), S.cfg.seen_version, __version__)}
+
+    @app.get("/api/updates")
+    def get_updates():
+        return update_view()
+
+    @app.post("/api/updates/check")
+    def check_updates():
+        U.check()
+        return update_view()
+
+    @app.post("/api/updates/seen")
+    def seen_updates():
+        if S.cfg.seen_version != __version__:
+            S.configure(seen_version=__version__)
+        return {"ok": True}
+
+    @app.get("/api/changelog")
+    def full_changelog():
+        return updates.changelog()
+
+    @app.post("/api/updates/install")
+    def install_update():
+        if not U.root or not U.available:
+            raise HTTPException(400, "There's no update to install.")
+        if running := S.jobs.running("update"):
+            return {"job_id": running[0].id}
+        return {"job_id": S.jobs.start("update", lambda job: U.install(
+            job, lambda: [j for j in S.jobs.running() if j.kind != "update"], window.close))}
+
     # ---------- config ----------
     def config_view() -> dict:
         d = S.cfg.model_dump(mode="json", exclude={"elevenlabs_api_key"})
@@ -243,8 +361,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         upd = body.model_dump(exclude_none=True)
         if "elevenlabs_api_key" in upd:
             upd["elevenlabs_api_key"] = upd["elevenlabs_api_key"].strip() or None
-        S.cfg = AppConfig.model_validate({**S.cfg.model_dump(), **upd})
-        save_config(S.cfg, S.config_path)
+        S.configure(**upd)
         return config_view()
 
     # ---------- projects ----------
@@ -274,7 +391,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     def can_sharpen(p: Project) -> bool:
         """Whether this project's word times came from the speech model and the aligner can sharpen them."""
         t = p.transcript
-        return bool(t and t.timing != "aligned" and align.supports(t.language) and align.available())
+        return bool(t and t.timing != "aligned" and align.supports(t.language) and align.ready(S.places))
 
     @app.delete("/api/projects/{pid}")
     def delete_project(pid: str):
@@ -293,23 +410,25 @@ def create_app(config_path: Path | None = None) -> FastAPI:
             from .transcribe.elevenlabs import ElevenLabsTranscriber
             return ElevenLabsTranscriber(S.cfg.elevenlabs_api_key, model or S.cfg.elevenlabs_model_id)
         from .transcribe import registry
-        return registry.make_transcriber(engine, model, S.cfg.data_dir)
+        return registry.make_transcriber(engine, model, S.places)
 
     @app.post("/api/projects/{pid}/transcribe")
     def transcribe(pid: str, body: TranscribeReq):
         S.load(pid)
         if any(j.project == pid for j in S.jobs.running("transcribe")):
             raise HTTPException(409, "This project is already being transcribed.")
+        if body.engine != "elevenlabs" and S.jobs.running("move"):
+            raise HTTPException(409, "Your offline files are being moved. Try again when that's finished.")
         tx = make_transcriber(body.engine, body.model)
         return {"job_id": S.jobs.start("transcribe", run_transcription(
-            S.store, pid, tx, S.cfg.data_dir, lock=S.lock(pid), versions=S.versions,
+            S.store, pid, tx, S.places, lock=S.lock(pid), versions=S.versions,
             after_save=lambda: S.histories.pop(pid, None), gpu=S.gpu, uploads=S.uploads), project=pid)}
 
     @app.post("/api/projects/{pid}/retime")
     def retime(pid: str):
         S.transcribed(pid)
         return {"job_id": S.jobs.start("retime", run_retime(
-            S.store, pid, S.cfg.data_dir, S.cfg.padding_ms, lock=S.lock(pid),
+            S.store, pid, S.places, S.cfg.padding_ms, lock=S.lock(pid),
             after_save=lambda: S.histories.pop(pid, None), gpu=S.gpu), project=pid)}
 
     @app.get("/api/jobs")
@@ -622,46 +741,171 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     @app.get("/api/models")
     def models():
         from .transcribe import registry
-        inst = set(registry.installed(S.cfg.data_dir))
+        inst = set(registry.installed(S.places))
         jobs = _download_jobs()
         return [{**m.model_dump(exclude={"initial_prompt"}), "installed": m.id in inst,
                  "available": registry.runtime_available(m.engine), "job_id": jobs.get(m.id)}
-                for m in registry.CATALOG]
+                for m in registry.CATALOG if registry.usable(S.places, m)]
 
     def _download_jobs() -> dict[str, str]:
         """Model id -> running download job, so a page opened later can follow it."""
         return {j.kind.removeprefix("download:"): j.id for j in S.jobs.running()
                 if j.kind.startswith("download:")}
 
+    @app.get("/api/local")
+    def local():
+        """Everything the Models page shows about offline transcription."""
+        from .transcribe import registry
+        root, jobs = S.places.root, _download_jobs()
+        try:
+            free = fetch.free_space(root)
+        except OSError:
+            free = None  # the drive isn't connected
+
+        def row(m):
+            linked = S.places.linked.get(m.id)
+            ready = local_files.model_ready(S.places, m.id)
+            available = registry.runtime_available(m.engine)
+            return {**m.model_dump(exclude={"initial_prompt", "hf_repo"}), "installed": ready, "available": available,
+                    "allowed": registry.usable(S.places, m), "linked": linked, "lost": bool(linked and not ready),
+                    "download_gb": registry.download_size(S.places, m.id) / 1e9,
+                    "libraries_gb": _library_size(m) / 1e9, "job_id": jobs.get(m.id)}
+        moving = S.jobs.running("move")
+        return {"root": str(root), "is_default": S.cfg.local_dir is None, "free_gb": None if free is None else free / 1e9,
+                "hard_drive": local_files.is_hard_drive(root), "gpu": local_files.nvidia_card(),
+                "can_install": packs.supported(), "accepted": S.cfg.noncommercial_accepted,
+                "to_move": bool(local_files.ours(root)) if free is not None else False,
+                "restart": bool(S.cfg.leftovers), "move_job": moving[0].id if moving else None,
+                "models": [row(m) for m in [*registry.CATALOG, registry.TIMING]]}
+
+    def _last_user(m) -> bool:
+        """Whether nothing else on this PC needs the libraries this model runs on."""
+        from .transcribe import registry
+        return not any(o.id != m.id and o.engine == m.engine and local_files.model_ready(S.places, o.id)
+                       for o in [*registry.CATALOG, registry.TIMING])
+
+    def _library_size(m) -> int:
+        """Bytes that go along when this model is deleted."""
+        pack = packs.PACK_FOR[m.engine]
+        ours = packs.pack_ready(S.places, pack) and f"libraries:{pack}" not in S.places.linked
+        return local_files.manifest()["packs"][pack]["unpacked"] if ours and _last_user(m) else 0
+
+    def _idle(what: str) -> None:
+        busy = [j for j in S.jobs.running() if j.kind.split(":")[0] in ("transcribe", "retime", "download", "move")]
+        if busy:
+            raise HTTPException(409, f"Fillers is still transcribing or downloading. {what} when that's finished.")
+
+    @app.post("/api/local/folder")
+    def set_folder(body: FolderReq):
+        """Use another folder for offline files. What's already downloaded moves along, or is used where it is."""
+        _idle("Change the folder")
+        old, new = S.places.root, local_files.choose_root(body.path)
+        if new.resolve() == old.resolve():
+            return {"root": str(new), "job_id": None}
+
+        def switch() -> None:
+            linked = dict(S.cfg.linked_files)
+            if not body.move:
+                for d in local_files.ours(old):
+                    if (d / local_files.MARKER).exists():
+                        lib = d.parent.name == "libraries"
+                        linked.setdefault(f"libraries:{d.name.split('-')[0]}" if lib else d.name, str(d))
+            for d in local_files.ours(new):  # copies already in the new folder win
+                if (d / local_files.MARKER).exists():
+                    linked.pop(d.name, None)
+                    linked.pop(f"libraries:{d.name.split('-')[0]}", None)
+            S.configure(local_dir=new, linked_files=linked)
+            packs.activate(S.places)
+
+        if not body.move or not local_files.ours(old):
+            switch()
+            return {"root": str(new), "job_id": None}
+
+        def move(job):
+            originals = local_files.move_files(old, new, job)
+            switch()
+            S.discard(originals)
+        return {"root": str(new), "job_id": S.jobs.start("move", move)}
+
+    @app.post("/api/local/find")
+    def find_models(body: FolderReq):
+        """Models someone already has, in a folder of theirs."""
+        from .transcribe import registry
+        folder = Path(body.path.strip().strip('"'))
+        if not body.path.strip() or not folder.is_dir():
+            raise HTTPException(400, "That folder doesn't exist.")
+        found = local_files.find_models(folder)
+        return [{"id": m.id, "name": m.name, "commercial": m.commercial, "path": found[m.id],
+                 "allowed": registry.usable(S.places, m), "installed": local_files.model_ready(S.places, m.id)}
+                for m in [*registry.CATALOG, registry.TIMING] if m.id in found]
+
+    @app.post("/api/local/use")
+    def use_models(body: UseReq):
+        """Use models where they are. They're checked again here, and never copied, changed or deleted."""
+        from .transcribe import registry
+        linked = dict(S.cfg.linked_files)
+        for mid, path in body.models.items():
+            m = registry.spec(mid)
+            _allow(m, body.accept)
+            if local_files.find_models(Path(path)).get(mid) != str(Path(path)):
+                raise HTTPException(400, f"{m.name} isn't in {path} any more.")
+            linked[mid] = str(Path(path))
+        S.configure(linked_files=linked)
+        return {"ok": True}
+
+    def _allow(m, accept: bool) -> None:
+        from .transcribe import registry
+        if not registry.usable(S.places, m):
+            raise HTTPException(400, f"{m.name} is for non-commercial use only, and Fillers is set up for paid work.")
+        if not m.commercial and not S.cfg.noncommercial_accepted:
+            if not accept:
+                raise HTTPException(400, f"{m.name} is for non-commercial use only. Accept that first.")
+            S.configure(noncommercial_accepted=True)
+
     @app.post("/api/models/{mid}/download")
-    def download_model(mid: str):
+    def download_model(mid: str, accept: bool = False):
         from .transcribe import registry
         s = registry.spec(mid)
-        if not registry.runtime_available(s.engine):
+        if not registry.runtime_available(s.engine) and not packs.supported():
             raise HTTPException(400, "Local transcription isn't installed. Run setup_local_models.bat first.")
         if mid in (running := _download_jobs()):
             return {"job_id": running[mid]}  # already downloading: follow that one
-        return {"job_id": S.jobs.start(f"download:{mid}",
-                                       lambda job: registry.download(S.cfg.data_dir, mid, job.progress))}
+        _allow(s, accept)
+        if S.jobs.running("move"):
+            raise HTTPException(409, "Your offline files are being moved. Download when that's finished.")
+        if S.cfg.leftovers and not registry.runtime_available(s.engine):
+            raise HTTPException(409, "Close Fillers and open it again first, so it can finish removing old files.")
+
+        def run(job):
+            with S.downloads.turn(job, "Waiting for the other download…"):
+                registry.download(S.places, mid, job)
+        return {"job_id": S.jobs.start(f"download:{mid}", run)}
 
     @app.delete("/api/models/{mid}")
     def delete_model(mid: str):
         from .transcribe import registry
-        registry.delete(S.cfg.data_dir, mid)
+        m = registry.spec(mid)
+        _idle("Delete it")
+        if mid in S.cfg.linked_files:  # their own copy: stop using it, never delete it
+            S.configure(linked_files={k: v for k, v in S.cfg.linked_files.items() if k != mid})
+            return {"ok": True}
+        pack = packs.pack_dir(S.places, packs.PACK_FOR[m.engine]) if _library_size(m) else None
+        S.discard([S.places.model(mid), *([pack] if pack else [])])
+        packs.activate(S.places)
         return {"ok": True}
 
     # ---------- native pickers ----------
     @app.post("/api/pick-file")
     def pick_file():
-        return {"path": _native_dialog("file")}
+        return {"path": pick("file")}
 
     @app.post("/api/pick-files")
     def pick_files():
-        return {"paths": list(_native_dialog("files") or [])}
+        return {"paths": list(pick("files") or [])}
 
     @app.post("/api/pick-folder")
     def pick_folder():
-        return {"path": _native_dialog("folder")}
+        return {"path": pick("folder")}
 
     @app.post("/api/open-folder")
     def open_folder(body: Relink):

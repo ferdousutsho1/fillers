@@ -1,0 +1,65 @@
+# Pushing a tag like v1.2.0 tests the app, builds the installer and publishes both with that version's notes.
+# Installed copies of Fillers then offer the update.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Check the version and get its notes
+        run: python packaging/release_notes.py "$env:GITHUB_REF_NAME" | Out-File notes.md -Encoding utf8
+
+      - name: Test the interface
+        working-directory: frontend
+        run: |
+          npm ci
+          npx svelte-check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx vitest run
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the installer
+        run: python packaging/build.py
+
+      # With the Python and FFmpeg that ship, so what's tested is what people get.
+      - name: Test the app
+        working-directory: backend
+        run: |
+          $stage = Resolve-Path ../packaging/.cache/stage
+          & "$stage/python/python.exe" -m pip install --quiet --target ../packaging/.cache/testlibs pytest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PATH = "$stage/ffmpeg;$env:PATH"
+          $env:PYTHONPATH = "$PWD;$(Resolve-Path ../packaging/.cache/testlibs)"
+          & "$stage/python/python.exe" -m pytest -q -p no:cacheprovider
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          gh release create $env:GITHUB_REF_NAME "packaging/dist/FillersSetup-$version.exe" --title "Fillers $version" --notes-file notes.md --verify-tag

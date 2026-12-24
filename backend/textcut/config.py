@@ -59,8 +59,18 @@ class AppConfig(BaseModel):
     words_per_caption: int = 6
     max_chars_per_line: int = 42
     theme: Literal["system", "dark", "light"] = "system"
+    startup_animation: bool = True  # the logo clip while the app opens
     filler_categories: dict[str, FillerCategory] = Field(default_factory=default_filler_categories)
     data_dir: Path = Field(default_factory=default_data_dir)
+    check_updates: bool = True
+    seen_version: str | None = None  # the last version whose "what's new" was shown
+    # ---------- offline transcription ----------
+    local_dir: Path | None = None  # models and libraries; None means the data folder
+    linked_files: dict[str, str] = Field(default_factory=dict)  # model id or "libraries:<pack>" -> used where it is
+    leftovers: list[str] = Field(default_factory=list)  # moved or deleted folders still in use, removed at next start
+    paid_work: bool = False  # leaves out everything licensed for non-commercial use only
+    noncommercial_accepted: bool = False
+    setup_done: bool = False  # the first-start questions were answered or skipped
 
 
 def config_path() -> Path:

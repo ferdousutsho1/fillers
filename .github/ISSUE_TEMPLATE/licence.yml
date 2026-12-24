@@ -1,0 +1,14 @@
+name: Ask for a commercial licence
+description: For selling Fillers, or a product or service built mainly on it
+title: "Commercial licence: "
+labels: [licence]
+body:
+  - type: markdown
+    attributes:
+      value: You don't need this to use Fillers for paid editing work. This page is public, so leave out anything private.
+  - type: textarea
+    id: details
+    attributes:
+      label: What would you like to make or sell?
+    validations:
+      required: true
