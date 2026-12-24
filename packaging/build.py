@@ -26,9 +26,10 @@ STAGE = CACHE / "stage"
 PYTHON = ("https://github.com/astral-sh/python-build-standalone/releases/download/20261215/"
           "cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
           "51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da")
-FFMPEG = ("https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-24-14-01/"
-          "ffmpeg-n8.1.4-45-gf8dfad3613-win64-gpl-shared-8.1.zip",
-          "1e434f06ab49859acbcc8ae84c3009ac3cc0953969f48872329f65d0fe4058e9")
+# Only the last build of a month is kept for long; the daily ones disappear after two weeks.
+FFMPEG = ("https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/"
+          "ffmpeg-n8.1.3-1018-g945159fc5b-win64-gpl-shared-8.1.zip",
+          "c857d67074b27ebbe31f22aaffea840dbf471d199c141b7fa89f1f18c28c4022")
 WEBVIEW = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"  # always the newest, so its signature is checked
 
 
@@ -56,7 +57,9 @@ def webview() -> Path:
         urllib.request.urlretrieve(WEBVIEW, path)
     check = (f"$s = Get-AuthenticodeSignature -LiteralPath '{path}'; "
              "if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { exit 1 }")
-    run("powershell", "-NoProfile", "-Command", check)
+    # PowerShell 7 hands down its own module folder, which stops Windows PowerShell from finding this command.
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    run("powershell", "-NoProfile", "-Command", check, env=env)
     return path
 
 
