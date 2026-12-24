@@ -1,5 +1,5 @@
 /** Timeline (dock) height: dragged from its top border or changed with Shift+scroll, remembered. */
-export const DOCK_MIN = 90;
+export const DOCK_MIN = 140;
 export const DOCK_DEFAULT = 190;
 const KEY = 'fillers-dock-h';
 

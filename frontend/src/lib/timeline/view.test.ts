@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Word } from '../types';
 import { TimeMap, type Seg } from './map';
-import { cutMarkers, markerAt, pan, wordBoxes, zoomAround } from './view';
+import { cutMarkers, markerAt, pan, wordBoxes, zoomAround, revealSpan } from './view';
 
 const seg = (start: number, end: number, o: Partial<Seg> = {}): Seg => ({ start, end, muted: false, fadeIn: 0, fadeOut: 0, ...o });
 const W = (id: number, start: number, end: number): Word =>
@@ -82,5 +82,29 @@ describe('markerAt', () => {
 
   it('a muted band is hit anywhere across it in the ruler', () => {
     expect(markerAt(ms, 225, 5, xOf, 16)?.style).toBe('silence');
+  });
+});
+
+describe('revealSpan', () => {
+  const sr = 48000, len = 1400 * sr, w = 1200;
+  it('zooms in on a word that would be a sliver, and centres it', () => {
+    const v = revealSpan({ start: 0, end: len }, 700 * sr, 700.2 * sr, w, sr, len);
+    expect((v.end - v.start) / sr).toBeCloseTo(8, 5);
+    expect((v.start + v.end) / 2 / sr).toBeCloseTo(700.1, 5);
+  });
+  it('leaves a readable view with the word in sight alone', () => {
+    const v = { start: 10 * sr, end: 20 * sr };
+    expect(revealSpan(v, 14 * sr, 14.3 * sr, w, sr, len)).toBe(v);
+  });
+  it('scrolls without changing the zoom when the word is out of sight', () => {
+    const v = revealSpan({ start: 10 * sr, end: 20 * sr }, 90 * sr, 90.4 * sr, w, sr, len);
+    expect(v.end - v.start).toBeCloseTo(10 * sr, 3);
+    expect(v.start).toBeLessThan(90 * sr);
+    expect(v.end).toBeGreaterThan(90.4 * sr);
+  });
+  it('stays inside the timeline at its ends, and never zooms out', () => {
+    expect(revealSpan({ start: 0, end: len }, 0, 0.2 * sr, w, sr, len).start).toBe(0);
+    const short = 2 * sr;
+    expect(revealSpan({ start: 0, end: short }, 0, 0.2 * sr, w, sr, short)).toEqual({ start: 0, end: short });
   });
 });

@@ -1,5 +1,7 @@
 import { app } from './app.svelte';
 import { clampDock, loadDock, saveDock } from './timeline/dock';
+import { clamp, loadLayout, saveLayout, TEXT_ZOOM, type Layout } from './layout';
+import { loadPanelPrefs, savePanelPrefs, type Panel, type PanelPrefs } from './panels';
 import type { CutStyle } from './types';
 
 export interface Match { category: string; first: number; last: number }
@@ -14,6 +16,9 @@ export type SelectionSource = 'transcript' | 'timeline';
 /** UI state shared by the transcript, filler panel and top bar. */
 class EditorState {
   fillerOpen = $state(false);
+  versionsOpen = $state(false);
+  /** Bumped when a version was saved from outside the panel (Ctrl+S). */
+  versionsTick = $state(0);
   findOpen = $state(false);
   hideDeleted = $state(false);
   follow = $state(true);
@@ -31,13 +36,49 @@ class EditorState {
     saveDock(localStorage, this.dockHeight);
   }
 
+  /** Sizes of the text, video and panel sections. */
+  layout = $state.raw<Layout>(loadLayout(localStorage));
+
+  setLayout(patch: Partial<Layout>) {
+    this.layout = { ...this.layout, ...patch };
+    saveLayout(localStorage, this.layout);
+  }
+
+  zoomText(factor: number) {
+    this.setLayout({ text: clamp(this.layout.text * factor, TEXT_ZOOM.min, TEXT_ZOOM.max) });
+  }
+
+  /** The panel last clicked (or pointed at): it glows, and the hotkeys act on it. */
+  picked = $state<Panel>('text');
+  active = $derived.by((): Panel => {
+    if (this.picked === 'side' && !this.fillerOpen && !this.versionsOpen) return 'text';
+    return this.picked === 'video' && !app.project?.media.has_video ? 'text' : this.picked;
+  });
+  panels = $state.raw<PanelPrefs>(loadPanelPrefs(localStorage));
+
+  setPanels(patch: Partial<PanelPrefs>) {
+    this.panels = { ...this.panels, ...patch };
+    savePanelPrefs(localStorage, this.panels);
+  }
+
+  /** The playhead is being dragged on the timeline: the text and picture follow it. */
+  scrubbing = $state(false);
+
   selection = $state<Selection | null>(null);
   /** Where the current selection was made (the other view follows it). */
   selectionSource = $state<SelectionSource>('transcript');
-  /** Bumped when the timeline should scroll to show the playhead (e.g. a word was clicked). */
-  revealPlayhead = $state(0);
+  /** Bumped when the timeline should bring the selected word into view (it was clicked in the text). */
+  revealWord = $state(0);
   /** Style for cuts made from the Fillers panel; starts on a plain cut every time a project opens. */
   fillerStyle = $state<{ style: CutStyle; ms: number | null }>({ style: 'plain', ms: null });
+
+  /** The side column shows one panel at a time. */
+  togglePanel(panel: 'fillers' | 'versions') {
+    const open = panel === 'fillers' ? !this.fillerOpen : !this.versionsOpen;
+    this.fillerOpen = panel === 'fillers' && open;
+    this.versionsOpen = panel === 'versions' && open;
+    if (open) this.picked = 'side';
+  }
 
   selectWords(first: number, last: number, from: SelectionSource) {
     if (first > last) [first, last] = [last, first];

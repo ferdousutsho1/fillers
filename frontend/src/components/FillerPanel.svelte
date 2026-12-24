@@ -24,7 +24,7 @@
     player.audition(Math.round(words[m.first].start * sr), Math.round(words[m.last].end * sr));
   }
 
-  function step(d: number) {
+  export function step(d: number) {
     const n = editor.matches.length;
     if (!n) return;
     const i = editor.matchIndex < 0 ? (d > 0 ? 0 : n - 1) : (editor.matchIndex + d + n) % n;
@@ -46,7 +46,7 @@
   const styleMs = () => (fs.style === 'gap' ? Math.max(1, Math.round(fs.ms ?? 250))
     : fs.style === 'crossfade' ? Math.max(5, Math.min(100, Math.round(fs.ms ?? 20))) : null);
 
-  async function removeCurrent() {
+  export async function removeCurrent() {
     const m = editor.current;
     if (!m || !app.project) return;
     const keep = editor.matchIndex;
@@ -65,12 +65,7 @@
   }
 </script>
 
-<aside class="fp">
-  <div class="head">
-    <h2 class="label">Filler words</h2>
-    <button class="btn icon sm ghost" aria-label="Close" onclick={() => (editor.fillerOpen = false)}><Icon name="close" size={14} /></button>
-  </div>
-
+<div class="fp">
   <div class="search">
     <button class="summary" onclick={() => (listOpen = !listOpen)} aria-expanded={listOpen}>
       <span class="stext">{summary}</span>
@@ -120,11 +115,10 @@
   <p class="note">Only the filler is removed; the pause after it stays. Each removed filler is an ordinary cut — restore it, or change how it sounds from its marker on the timeline.
     Words like “so” or “like” are matched by spelling, so review them with ▲▼ before removing.</p>
   <button class="edit-list" onclick={() => app.go('settings')}>Edit filler list…</button>
-</aside>
+</div>
 
 <style>
-  .fp { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 18px; height: 100%; overflow-y: auto; }
-  .head { display: flex; justify-content: space-between; align-items: center; }
+  .fp { display: flex; flex-direction: column; gap: 12px; padding: 2px 16px 18px; }
   .search {
     display: flex; align-items: center; gap: 4px; border: 1px solid var(--line-strong); border-radius: var(--r-md);
     padding: 3px 3px 3px 10px; background: var(--surface);
@@ -146,7 +140,7 @@
   .style select { flex: 1; min-width: 0; height: 32px; }
   .ms { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
   .ms .field { width: 58px; height: 32px; }
-  .acts { display: flex; gap: 8px; }
+  .acts { display: flex; gap: 8px; position: sticky; bottom: 0; padding: 8px 0; margin: -8px 0; background: var(--bg); } /* always in reach */
   .acts .btn { flex: 1; justify-content: center; }
   .note { font-size: 11.5px; color: var(--muted); margin: 0; line-height: 1.5; }
   .edit-list { align-self: flex-start; border: 0; background: none; color: var(--muted); font-size: 12px; padding: 0; text-decoration: underline; text-underline-offset: 3px; }

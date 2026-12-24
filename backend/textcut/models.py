@@ -67,5 +67,6 @@ class Project(BaseModel):
     media: MediaInfo
     transcript: Transcript | None = None
     edits: EditState = Field(default_factory=EditState)
+    version_id: str | None = None  # the saved version this state was last saved to or restored from
     created: datetime
     modified: datetime

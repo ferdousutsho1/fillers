@@ -16,6 +16,8 @@ END_LOOK_S = 0.08       # before the kept padding ahead of the next word
 TAIL_S = 0.15           # after a removed filler: its tail rings on past its timed end
 EARLY_END_S = 0.06      # before a removed filler's timed end: it may have stopped a little sooner
 MIN_PIECE_S = 0.03      # the least of a repeated word either side of the dip between the two
+SLIVER_S = 0.1          # a leftover this short between two cuts, with no kept word in it, is closed
+CRUMB_S = 0.03          # what's left of a cut opened by hand is dropped below this
 SQUEEZED_S = 0.08       # a word the aligner timed shorter than this, next to its own repeat, is misplaced
 
 Range = tuple[int, int]
@@ -284,11 +286,53 @@ def apply_cut(edits: EditState, cut: Cut) -> EditState:
     return EditState(cuts=[*edits.cuts, cut])
 
 
+def close_slivers(edits: EditState, words: list[Word], sr: int, total: int, within_s: float = SLIVER_S) -> EditState:
+    """Close tiny leftovers between two cuts when no kept word is in them.
+
+    Cutting neighbouring words one at a time leaves the padding between them (or a bit of a removed word)
+    as a blip nobody can click on. The two cuts grow to meet at the later cut's first word, so each still
+    covers only its own words and can be restored on its own. Longer pauses stay.
+    """
+    merged = merged_cuts(edits, total)
+    gaps = [(a[1], b[0]) for a, b in zip(merged, merged[1:]) if b[0] - a[1] <= within_s * sr]
+    if not gaps:
+        return edits
+    removed = removed_word_ids(edits, words, sr)
+    starts = {w.id: round(w.start * sr) for w in words}
+    kept = [(round(w.start * sr), round(w.end * sr)) for w in words if w.kind == "word" and w.id not in removed]
+    cuts = list(edits.cuts)
+    for a, b in gaps:
+        if any(s < b and e > a for s, e in kept):
+            continue
+        own = [starts[i] for c in cuts if c.start == b for i in c.word_ids if i in starts]
+        meet = min(max(min(own, default=b), a), b)
+        cuts = [c.model_copy(update={"end": meet}) if c.end == a and meet > a
+                else c.model_copy(update={"start": meet}) if c.start == b and meet < b else c for c in cuts]
+    return EditState(cuts=cuts)
+
+
 def restore(edits: EditState, start: int, end: int) -> EditState:
     """Remove every cut overlapping [start, end) (a point restore uses end = start + 1)."""
     if end <= start:
         end = start + 1
     return EditState(cuts=[c for c in edits.cuts if not (c.start < end and c.end > start)])
+
+
+def expose(edits: EditState, start: int, end: int, words: list[Word] = (), sr: int = 1) -> EditState:
+    """Bring back exactly [start, end) from whatever cuts cover it, leaving the rest of them cut.
+    A word whose middle is brought back no longer counts as removed."""
+    back = {w.id for w in words if start <= (w.start + w.end) / 2 * sr < end}
+    cuts: list[Cut] = []
+    for c in edits.cuts:
+        if c.end <= start or c.start >= end:
+            cuts.append(c)
+            continue
+        ids = [i for i in c.word_ids if i not in back]
+        for k, (s, e) in enumerate(((c.start, min(c.end, start)), (max(c.start, end), c.end))):
+            if e > s and (ids or e - s >= CRUMB_S * sr):
+                new_id = c.id if k == 0 or c.start >= start else new_cut_id()
+                cuts.append(c.model_copy(update={"id": new_id, "start": s, "end": e, "origin": "trim", "word_ids": ids}))
+    return EditState(cuts=cuts)
 
 
 def trim_cut(edits: EditState, cut_id: str, start: int, end: int) -> EditState:

@@ -18,6 +18,24 @@ export function pan(view: View, delta: number, length: number): View {
   return { start, end: start + span };
 }
 
+const READABLE_PX_PER_SEC = 70; // below this a short word is a sliver
+const CLOSE_PX_PER_SEC = 150;
+
+/**
+ * The window that shows [a, b) properly: zoomed in when it would be a sliver, scrolled when it's out of
+ * sight or against the edge, and left alone when it's already easy to see.
+ */
+export function revealSpan(view: View, a: number, b: number, width: number, sr: number, length: number): View {
+  const now = view.end - view.start;
+  let span = now;
+  if ((width / now) * sr < READABLE_PX_PER_SEC) span = Math.max((width / CLOSE_PX_PER_SEC) * sr, (b - a) * 1.5);
+  span = Math.min(span, now, length);
+  const edge = now * 0.03;
+  if (span === now && a >= view.start + (view.start > 0 ? edge : 0) && b <= view.end - (view.end < length ? edge : 0)) return view;
+  const mid = (a + b) / 2;
+  return pan({ start: mid - span / 2, end: mid + span / 2 }, 0, length);
+}
+
 export interface WordBox { i: number; x0: number; x1: number }
 
 /** Only the timing of a word is needed here; pass plain objects (not reactive proxies) in hot loops. */

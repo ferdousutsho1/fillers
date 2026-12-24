@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
+  import { money, scribeCost } from '../lib/batch';
   import { duration } from '../lib/format';
   import type { ModelInfo } from '../lib/types';
   import Icon from './Icon.svelte';
@@ -11,14 +12,13 @@
   let models = $state<ModelInfo[]>([]);
   let engine = $state('elevenlabs');
   const hasTranscript = $derived(!!app.project?.transcript);
-  const mins = $derived((app.project?.media.duration ?? 0) / 3600);
+  const cost = $derived(money(scribeCost(app.project?.media.duration ?? 0)));
 
   onMount(async () => {
     models = (await api.models().catch(() => [])).filter((m) => m.installed && m.available);
   });
 
   async function go() {
-    if (hasTranscript && !confirm('Re-transcribing replaces the transcript and all your edits on this project. Continue?')) return;
     onclose?.();
     if (engine === 'elevenlabs') await app.transcribe('elevenlabs');
     else await app.transcribe(models.find((m) => m.id === engine)!.engine, engine);
@@ -33,7 +33,7 @@
     <label class="engine" class:on={engine === 'elevenlabs'}>
       <input type="radio" bind:group={engine} value="elevenlabs" />
       <span class="ename">ElevenLabs Scribe v3</span>
-      <span class="edesc">Best filler accuracy, speaker labels, sound tags. ≈ ${(mins * 0.2).toFixed(2)} for this file.</span>
+      <span class="edesc">Best filler accuracy, speaker labels, sound tags. ≈ {cost} for this file.</span>
       {#if !app.config?.has_api_key}
         <span class="warn">No API key yet — <button class="link" onclick={() => app.go('settings')}>add it in Settings</button></span>
       {/if}
@@ -48,6 +48,7 @@
     <button class="more" onclick={() => app.go('models')}><Icon name="chip" size={14} />Manage local models</button>
   </div>
 
+  {#if hasTranscript}<p class="keep">Your current transcript and edits are kept. Switch between them any time in Versions.</p>{/if}
   <div class="actions">
     {#if onclose}<button class="btn ghost" onclick={onclose}>Cancel</button>{/if}
     <button class="btn accent" onclick={go} disabled={!!app.job || (engine === 'elevenlabs' && !app.config?.has_api_key)}>
@@ -75,5 +76,6 @@
   .link { border: 0; background: none; color: inherit; text-decoration: underline; padding: 0; }
   .more { justify-self: start; border: 0; background: none; color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; padding: 4px 2px; }
   .more:hover { color: var(--text); }
+  .keep { font-size: 12.5px; color: var(--muted); margin: 0 0 16px; }
   .actions { display: flex; gap: 8px; justify-content: flex-end; }
 </style>

@@ -277,3 +277,74 @@ def test_a_word_cut_for_counts_as_removed_even_if_an_edge_sliver_stays():
     # a cut dragged off its word entirely no longer removes it
     off = Cut(id="c", start=round(1.2 * SR), end=round(1.4 * SR), origin="trim", word_ids=[1])
     assert edits.removed_word_ids(EditState(cuts=[off]), ws, SR) == set()
+
+
+def ids_cut(s, e, words, i="x"):
+    return Cut(id=i, start=s, end=e, origin="text", word_ids=words, style="gap", style_ms=100)
+
+
+def test_expose_brings_back_only_that_part():
+    st = EditState(cuts=[ids_cut(100, 500, [1])])
+    left = edits.expose(st, 100, 220)
+    assert [(c.start, c.end, c.style) for c in left.cuts] == [(220, 500, "gap")]
+    assert [(c.start, c.end) for c in edits.expose(st, 400, 500).cuts] == [(100, 400)]
+    assert edits.expose(st, 100, 500).cuts == []
+
+
+def test_expose_goes_through_every_overlapping_cut():
+    st = EditState(cuts=[cut(100, 300, "a"), cut(250, 500, "b"), cut(900, 950, "c")])
+    out = edits.expose(st, 100, 280)
+    assert edits.keep_ranges(out, 1000) == [(0, 280), (500, 900), (950, 1000)]
+    mid = edits.expose(EditState(cuts=[cut(100, 500, "a")]), 200, 300)
+    assert edits.keep_ranges(mid, 1000) == [(0, 100), (200, 300), (500, 1000)]
+    assert len({c.id for c in mid.cuts}) == 2
+
+
+def test_expose_gives_back_words_heard_past_their_middle():
+    ws = words3()  # "um" is 0.8-1.1 s
+    st = EditState(cuts=[ids_cut(round(0.7 * SR), round(1.5 * SR), [1])])
+    most = edits.expose(st, round(0.7 * SR), round(1.05 * SR), ws, SR)
+    assert edits.removed_word_ids(most, ws, SR) == set()
+    sliver = edits.expose(st, round(0.7 * SR), round(0.85 * SR), ws, SR)
+    assert edits.removed_word_ids(sliver, ws, SR) == {1}
+
+
+def word_run():
+    # So | I | I think: "So" and the first "I" touch, as in a stutter
+    return [Word(id=0, text="So", start=4.22, end=4.5), Word(id=1, text="I", start=4.5, end=4.68),
+            Word(id=2, text="I", start=4.83, end=4.93), Word(id=3, text="think", start=4.93, end=5.18)]
+
+
+def wcut(s, e, ids, i="x", **kw):
+    return Cut(id=i, start=round(s * SR), end=round(e * SR), origin="text", word_ids=ids, **kw)
+
+
+def test_close_slivers_between_two_cuts_with_no_kept_word():
+    st = EditState(cuts=[wcut(4.1625, 4.5, [0], "a"), wcut(4.5342, 4.8175, [1], "b")])
+    out = edits.close_slivers(st, word_run(), SR, 10 * SR)
+    assert edits.merged_cuts(out, 10 * SR) == [(round(4.1625 * SR), round(4.8175 * SR))]
+    # each cut still covers only its own word, so restoring one leaves the other cut
+    back = edits.restore(out, round(4.5 * SR), round(4.68 * SR))
+    assert edits.removed_word_ids(back, word_run(), SR) == {0}
+
+
+def test_close_slivers_leaves_kept_words_real_pauses_and_single_cuts_alone():
+    ws = word_run()
+    kept_word = EditState(cuts=[wcut(4.5, 4.85, [1], "a"), wcut(4.9, 5.18, [3], "b")])  # part of the 2nd "I"
+    assert edits.close_slivers(kept_word, ws, SR, 10 * SR) == kept_word
+    pause = EditState(cuts=[wcut(4.22, 4.5, [0], "a"), wcut(4.68, 4.8, [1], "b")])
+    assert edits.close_slivers(pause, ws, SR, 10 * SR) == pause
+    one = EditState(cuts=[wcut(0.03, 1, [], "a")])  # nothing before it but the start of the file
+    assert edits.close_slivers(one, ws, SR, 10 * SR) == one
+
+
+def test_close_slivers_with_overlapping_and_nested_cuts():
+    st = EditState(cuts=[wcut(4.1625, 4.2467, [], "t"), wcut(4.1625, 4.5, [0], "a"), wcut(4.5342, 4.8175, [1], "b")])
+    out = edits.close_slivers(st, word_run(), SR, 10 * SR)
+    assert len(edits.merged_cuts(out, 10 * SR)) == 1
+
+
+def test_expose_leaves_no_crumb_of_a_cut():
+    st = EditState(cuts=[wcut(4.5, 4.8, [1])])
+    out = edits.expose(st, round(4.5 * SR), round(4.79 * SR), word_run(), SR)
+    assert out.cuts == []

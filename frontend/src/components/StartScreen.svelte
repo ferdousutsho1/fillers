@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { duration, relativeDate } from '../lib/format';
@@ -11,19 +10,14 @@
   let pathInput = $state('');
   let loading = $state(true);
 
-  onMount(async () => {
-    try { recents = await api.projects(); } catch (e) { app.error(e); }
-    loading = false;
+  $effect(() => {
+    void app.projectsTick; // a transcription finished in another tab
+    api.projects().then((r) => (recents = r), (e) => app.error(e)).finally(() => (loading = false));
   });
-
-  async function browse() {
-    const r = await api.pickFile().catch((e) => { app.error(e); return null; });
-    if (r?.path) await app.create(r.path);
-  }
 
   async function openPath(e: SubmitEvent) {
     e.preventDefault();
-    if (pathInput.trim()) await app.create(pathInput.trim());
+    if (pathInput.trim()) await app.create([pathInput.trim()]);
   }
 
   async function relink(p: ProjectSummary) {
@@ -38,14 +32,14 @@
 
   async function remove(p: ProjectSummary) {
     if (!confirm(`Remove "${p.name}" from Fillers?\nYour media file is not touched.`)) return;
-    await api.deleteProject(p.id).catch((e) => app.error(e));
+    try { await api.deleteProject(p.id); } catch (e) { app.error(e); return; }
+    app.closeTab(p.id);
     recents = recents.filter((r) => r.id !== p.id);
   }
 </script>
 
 <div class="start">
   <header>
-    <div class="mark" role="img" aria-label="Fillers"><span class="f" aria-hidden="true">F</span><span aria-hidden="true">Fillers</span></div>
     <div class="tools">
       <button class="btn ghost" onclick={() => app.go('models')}><Icon name="chip" />Models</button>
       <button class="btn icon ghost" onclick={() => app.go('settings')} aria-label="Settings"><Icon name="settings" /></button>
@@ -60,7 +54,7 @@
       <p class="lede">Open a recording, transcribe it, strike out what you don't want, then hand Resolve a clean cut.</p>
 
       <div class="open">
-        <button class="btn accent big" onclick={browse} disabled={app.busy}>
+        <button class="btn accent big" onclick={() => app.browse()} disabled={app.busy}>
           <Icon name="plus" />{app.busy ? 'Opening…' : 'Open audio or video'}
         </button>
         <form onsubmit={openPath}>
@@ -103,16 +97,13 @@
 <style>
   .start { height: 100%; display: flex; flex-direction: column; overflow: auto; }
   header {
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 14px 28px; border-bottom: 1px solid var(--line);
+    display: flex; justify-content: flex-end; align-items: center;
+    padding: 10px 14px;
   }
-  .mark { display: flex; align-items: center; gap: 10px; font: 600 15px var(--font-ui); letter-spacing: -0.01em; }
-  .f { position: relative; font: 500 17px var(--font-mono); line-height: 1; }
-  .f::after { content: ''; position: absolute; left: -3px; right: -3px; top: 64%; height: 2px; background: var(--accent); border-radius: 1px; }
   .tools { display: flex; gap: 4px; align-items: center; }
   main {
     flex: 1; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 64px;
-    padding: 9vh 7vw 48px; max-width: 1500px; width: 100%; margin: 0 auto;
+    padding: 6vh 7vw 48px; max-width: 1500px; width: 100%; margin: 0 auto;
   }
   h1 {
     font: 400 clamp(40px, 5.2vw, 76px)/1.02 var(--font-read); letter-spacing: -0.025em;

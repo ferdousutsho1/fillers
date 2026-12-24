@@ -2,6 +2,7 @@
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { timecode } from '../lib/format';
+  import { onDestroy } from 'svelte';
   import type { ExportRequest } from '../lib/types';
   import Icon from './Icon.svelte';
 
@@ -13,7 +14,8 @@
   const folder = p.media.path.replace(/[\\/][^\\/]*$/, '');
 
   let req = $state<ExportRequest>({
-    wav: true,
+    video: p.media.has_video,
+    wav: !p.media.has_video,
     fcpxml: false,
     fcpxml_mode: 'snapped',
     srt: hasTranscript,
@@ -26,9 +28,11 @@
     speaker_names: false,
   });
   let running = $state(false);
+  let closed = false; // a video keeps rendering when the dialog is closed
+  onDestroy(() => (closed = true));
   let done = $state<{ files: string[]; out_dir: string } | null>(null);
 
-  const nothing = $derived(!req.wav && !req.fcpxml && !req.srt && !req.txt);
+  const nothing = $derived(!req.video && !req.wav && !req.fcpxml && !req.srt && !req.txt);
 
   async function pickFolder() {
     const r = await api.pickFolder().catch(() => null);
@@ -37,11 +41,15 @@
 
   async function run() {
     running = true;
-    try {
-      const body = { ...req, srt_timing: req.wav || !req.fcpxml ? req.srt_timing : 'timeline' } as ExportRequest;
-      done = await api.export(p.id, body);
-    } catch (e) { app.error(e); }
+    const exact = req.wav || req.video; // the audio and video files keep the exact, unsnapped timing
+    const body = { ...req, srt_timing: exact || !req.fcpxml ? req.srt_timing : 'timeline' } as ExportRequest;
+    const r = await app.exportFiles(body);
     running = false;
+    if (!r) return;
+    if (closed) {
+      app.toast(`Exported ${r.files.map(name).join(', ')}`, 'success',
+        { label: 'Open folder', run: () => api.openFolder(r.out_dir) }, 15000);
+    } else done = r;
   }
 
   const name = (f: string) => f.split(/[\\/]/).pop();
@@ -73,6 +81,13 @@
       </div>
     {:else}
       <div class="opts">
+        {#if p.media.has_video}
+          <label class="opt" class:on={req.video}>
+            <input type="checkbox" bind:checked={req.video} />
+            <span class="t">Cut video <span class="ext mono">.mp4</span></span>
+            <span class="d">The finished video with every cut made, picture and sound together. High quality, same size and frame rate as the source.</span>
+          </label>
+        {/if}
         <label class="opt" class:on={req.wav}>
           <input type="checkbox" bind:checked={req.wav} />
           <span class="t">Cut audio <span class="ext mono">.wav</span></span>
@@ -106,9 +121,9 @@
               <span>Max chars/line</span>
               <input class="field mono n" type="number" min="10" max="80" bind:value={req.max_chars} />
               <label class="inline"><input type="checkbox" bind:checked={req.speaker_names} /> Speaker names</label>
-              {#if req.wav && req.fcpxml}
+              {#if (req.wav || req.video) && req.fcpxml}
                 <span>Timed to</span>
-                <select class="field" bind:value={req.srt_timing}><option value="wav">Cut audio</option><option value="timeline">Timeline</option></select>
+                <select class="field" bind:value={req.srt_timing}><option value="wav">{req.video ? 'Cut video' : 'Cut audio'}</option><option value="timeline">Timeline</option></select>
               {/if}
             </span>
           {/if}
@@ -130,9 +145,9 @@
       </div>
 
       <div class="row end">
-        <button class="btn ghost" onclick={onclose}>Cancel</button>
-        <button class="btn accent" onclick={run} disabled={running || nothing}>
-          <Icon name="export" />{running ? 'Exporting…' : 'Export'}
+        <button class="btn ghost" onclick={onclose}>{running ? 'Close, keep exporting' : 'Cancel'}</button>
+        <button class="btn accent" onclick={run} disabled={running || nothing || (req.video && !!app.job)}>
+          <Icon name="export" />{running ? (app.job ? `Exporting… ${Math.round(app.job.progress * 100)}%` : 'Exporting…') : 'Export'}
         </button>
       </div>
     {/if}

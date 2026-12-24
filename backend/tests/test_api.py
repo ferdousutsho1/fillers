@@ -362,3 +362,24 @@ def test_filler_cut_short_of_its_word_end_still_counts_as_removed(env, tone_wav)
     assert r.status_code == 200, r.text
     txt = Path(r.json()["files"][0]).read_text(encoding="utf-8")
     assert "um" not in txt.split()
+
+
+def test_expose_is_one_undo_step_and_stays_inside_the_recording(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    c = client.post(f"/api/projects/{pid}/cut", json={"first_word": 1, "last_word": 1}).json()["edits"]["cuts"][0]
+    v = client.post(f"/api/projects/{pid}/expose", json={"start": c["start"], "end": c["start"] + 1000}).json()
+    assert [(k["start"], k["end"]) for k in v["edits"]["cuts"]] == [(c["start"] + 1000, c["end"])]
+    v = client.post(f"/api/projects/{pid}/undo").json()
+    assert [(k["start"], k["end"]) for k in v["edits"]["cuts"]] == [(c["start"], c["end"])]
+    v = client.post(f"/api/projects/{pid}/expose", json={"start": -50, "end": 10**12}).json()
+    assert v["edits"]["cuts"] == []
+
+
+def test_cutting_neighbouring_words_one_at_a_time_leaves_nothing_between(env, tone_wav):
+    client, app = env
+    pid = make_project(client, app, tone_wav)
+    for i in (1, 2):
+        v = client.post(f"/api/projects/{pid}/cut", json={"first_word": i, "last_word": i}).json()
+    cuts = sorted((c["start"], c["end"]) for c in v["edits"]["cuts"])
+    assert len(cuts) == 2 and cuts[0][1] >= cuts[1][0]

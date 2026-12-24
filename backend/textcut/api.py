@@ -1,6 +1,7 @@
 """HTTP API (localhost only). Every edit returns an EditView so the UI stays in sync with one model."""
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from pathlib import Path
@@ -17,13 +18,15 @@ from .config import AppConfig, config_path as default_config_path, load_config, 
 from .export import fcpxml as fcpxml_mod
 from .export.srt import write_srt
 from .export.txt import write_txt
+from .export.video import render_video
 from .export.wav import render_plan
 from .fillers import find_fillers
 from .history import History, ProjectState
-from .jobs import JobManager
-from .models import Cut, Project
+from .jobs import JobManager, Line
+from .models import Cut, EditState, Project
 from .project_store import ProjectStore
 from .transcription import run_retime, run_transcription
+from .versions import VersionStore
 
 log = logging.getLogger(__name__)
 
@@ -36,11 +39,18 @@ class State:
         self.config_path = config_path
         self.cfg: AppConfig = load_config(config_path)
         self.store = ProjectStore(self.cfg.data_dir / "projects")
+        self.versions = VersionStore(self.store, self.count_fillers)
         self.jobs = JobManager()
+        self.gpu = Line(1)  # local models and word timings: one at a time
+        self.uploads = Line(4)  # cloud transcriptions at once (ElevenLabs limits how many it accepts)
         self.histories: dict[str, History] = {}
         self.envelopes: dict = {}
         self.locks: dict[str, threading.Lock] = {}
         self._glock = threading.Lock()
+
+    def count_fillers(self, t) -> int:
+        cats = {k: c for k, c in self.cfg.filler_categories.items() if c.default_on}
+        return sum(len(m) for m in find_fillers(t.words, cats).values())
 
     def lock(self, pid: str) -> threading.Lock:
         with self._glock:
@@ -172,12 +182,17 @@ class ReplaceReq(BaseModel):
     replace: str
 
 
+class VersionReq(BaseModel):
+    name: str = ""
+
+
 class SpeakerReq(BaseModel):
     id: str
     name: str
 
 
 class ExportReq(BaseModel):
+    video: bool = False
     wav: bool = False
     fcpxml: bool = False
     fcpxml_mode: Literal["precise", "snapped"] = "snapped"
@@ -250,7 +265,9 @@ def create_app(config_path: Path | None = None) -> FastAPI:
 
     @app.get("/api/projects/{pid}")
     def get_project(pid: str):
-        p = S.load(pid)
+        return project_view(S.load(pid))
+
+    def project_view(p: Project) -> dict:
         return {"project": p.model_dump(mode="json"), "view": S.view(p), "media_missing": S.store.media_missing(p),
                 "can_sharpen": can_sharpen(p)}
 
@@ -281,16 +298,24 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     @app.post("/api/projects/{pid}/transcribe")
     def transcribe(pid: str, body: TranscribeReq):
         S.load(pid)
+        if any(j.project == pid for j in S.jobs.running("transcribe")):
+            raise HTTPException(409, "This project is already being transcribed.")
         tx = make_transcriber(body.engine, body.model)
-        S.histories.pop(pid, None)
-        return {"job_id": S.jobs.start("transcribe", run_transcription(S.store, pid, tx, S.cfg.data_dir))}
+        return {"job_id": S.jobs.start("transcribe", run_transcription(
+            S.store, pid, tx, S.cfg.data_dir, lock=S.lock(pid), versions=S.versions,
+            after_save=lambda: S.histories.pop(pid, None), gpu=S.gpu, uploads=S.uploads), project=pid)}
 
     @app.post("/api/projects/{pid}/retime")
     def retime(pid: str):
         S.transcribed(pid)
         return {"job_id": S.jobs.start("retime", run_retime(
             S.store, pid, S.cfg.data_dir, S.cfg.padding_ms, lock=S.lock(pid),
-            after_save=lambda: S.histories.pop(pid, None)))}
+            after_save=lambda: S.histories.pop(pid, None), gpu=S.gpu), project=pid)}
+
+    @app.get("/api/jobs")
+    def running_jobs():
+        """What's running now, so a refreshed page can pick up where it was."""
+        return [j.model_dump(mode="json") for j in S.jobs.running()]
 
     @app.get("/api/jobs/{jid}")
     def job(jid: str):
@@ -318,6 +343,13 @@ def create_app(config_path: Path | None = None) -> FastAPI:
         rev = max((c.style_rev for c in edits.cuts), default=0) + 1
         return {"style": style, "style_ms": ms if style in ("gap", "crossfade") else None, "style_rev": rev}
 
+    def tidy(p: Project, edits: EditState) -> Project:
+        """The project with these edits, minus any blip left between two cuts."""
+        words = p.transcript.words if p.transcript else []
+        within = max(E.SLIVER_S, S.cfg.padding_ms / 1000 + 0.05)  # two cuts side by side leave the padding
+        return p.model_copy(update={"edits": E.close_slivers(edits, words, p.media.sample_rate,
+                                                             p.media.total_samples, within)})
+
     @app.post("/api/projects/{pid}/cut")
     def cut(pid: str, body: CutReq):
         def fn(p: Project) -> Project:
@@ -331,7 +363,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
                 c = E.cut_for_words(words, body.first_word, body.last_word, p.media.sample_rate,
                                     p.media.total_samples, S.cfg.padding_ms, body.origin, env=S.envelope(p))
             c = c.model_copy(update=style_fields(p.edits, body.style, body.ms))
-            return p.model_copy(update={"edits": E.apply_cut(p.edits, c)})
+            return tidy(p, E.apply_cut(p.edits, c))
         S.transcribed(pid)
         return S.view(S.mutate(pid, fn))
 
@@ -359,19 +391,26 @@ def create_app(config_path: Path | None = None) -> FastAPI:
             words = p.transcript.words if p.transcript else []
             ids = [w.id for w in words if round(w.start * sr) >= s and round(w.end * sr) <= e]
             c = Cut(id=E.new_cut_id(), start=s, end=e, origin="range", word_ids=ids)
-            return p.model_copy(update={"edits": E.apply_cut(p.edits, c)})
+            return tidy(p, E.apply_cut(p.edits, c))
         return S.view(S.mutate(pid, fn))
 
     @app.post("/api/projects/{pid}/restore")
     def restore(pid: str, body: RangeReq):
         return S.view(S.mutate(pid, lambda p: p.model_copy(update={"edits": E.restore(p.edits, body.start, body.end)})))
 
+    @app.post("/api/projects/{pid}/expose")
+    def expose(pid: str, body: RangeReq):
+        def fn(p: Project) -> Project:
+            words = p.transcript.words if p.transcript else []
+            return tidy(p, E.expose(p.edits, body.start, body.end, words, p.media.sample_rate))
+        return S.view(S.mutate(pid, fn))
+
     @app.post("/api/projects/{pid}/trim")
     def trim(pid: str, body: TrimReq):
         def fn(p: Project) -> Project:
             s = max(0, min(body.start, p.media.total_samples))
             e = max(0, min(body.end, p.media.total_samples))
-            return p.model_copy(update={"edits": E.trim_cut(p.edits, body.cut_id, s, e)})
+            return tidy(p, E.trim_cut(p.edits, body.cut_id, s, e))
         return S.view(S.mutate(pid, fn))
 
     def _step(pid: str, which: str) -> dict:
@@ -391,6 +430,43 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     @app.post("/api/projects/{pid}/redo")
     def redo(pid: str):
         return _step(pid, "redo")
+
+    # ---------- versions ----------
+    @app.get("/api/projects/{pid}/versions")
+    def versions(pid: str):
+        return S.versions.view(S.load(pid))
+
+    @app.post("/api/projects/{pid}/versions")
+    def save_version(pid: str, body: VersionReq):
+        with S.lock(pid):
+            p, v = S.versions.save(S.transcribed(pid), body.name)
+            return {**S.versions.view(p), "saved": v.name}
+
+    @app.post("/api/projects/{pid}/versions/{vid}/restore")
+    def restore_version(pid: str, vid: str):
+        with S.lock(pid), found_version():
+            p, kept = S.versions.restore(S.load(pid), vid)
+            S.histories.pop(pid, None)  # undo steps belong to the state we just left
+            return {**project_view(p), "kept": kept.name if kept else None}
+
+    @app.patch("/api/projects/{pid}/versions/{vid}")
+    def rename_version(pid: str, vid: str, body: VersionReq):
+        with S.lock(pid), found_version():
+            S.versions.rename(pid, vid, body.name)
+            return S.versions.view(S.load(pid))
+
+    @app.delete("/api/projects/{pid}/versions/{vid}")
+    def delete_version(pid: str, vid: str):
+        with S.lock(pid), found_version():
+            S.versions.delete(pid, vid)
+            return S.versions.view(S.load(pid))
+
+    @contextlib.contextmanager
+    def found_version():
+        try:
+            yield
+        except KeyError:
+            raise HTTPException(404, "That version no longer exists.")
 
     # ---------- fillers ----------
     def live_fillers(p: Project) -> dict:
@@ -426,7 +502,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
                     c = E.cut_for_filler(p.transcript.words, m["first"], m["last"],
                                          p.media.sample_rate, p.media.total_samples, env=env)
                     st = E.apply_cut(st, c.model_copy(update=upd))
-            return p.model_copy(update={"edits": st})
+            return tidy(p, st)
         S.transcribed(pid)
         return S.view(S.mutate(pid, fn))
 
@@ -502,31 +578,45 @@ def create_app(config_path: Path | None = None) -> FastAPI:
             raise HTTPException(400, "Precise timelines aren't supported by Resolve; use frame-snapped.")
         if (body.srt or body.txt) and p.transcript is None:
             raise HTTPException(400, "Transcribe the project before exporting subtitles or text.")
+        if body.video and not p.media.has_video:
+            raise HTTPException(400, "This recording has no picture, so there's no video to export.")
         sr = p.media.sample_rate
         fps = body.fps or p.media.fps or S.cfg.default_fps
         plan = E.output_plan(p.edits, p.media.total_samples, sr)
         out_dir = Path(body.out_dir) if body.out_dir else Path(p.media.path).parent
         out_dir.mkdir(parents=True, exist_ok=True)
         base = out_dir / f"{p.name} - Fillers Removed"
-        if (base.with_suffix(".wav").resolve() == Path(p.media.path).resolve()):
+        wanted = [ext for ext, on in ((".wav", body.wav), (".mp4", body.video)) if on]
+        if any(Path(f"{base}{ext}").resolve() == Path(p.media.path).resolve() for ext in wanted):
             raise HTTPException(400, "Export would overwrite the original media.")
+        if body.video and not E.plan_length(plan):
+            raise HTTPException(400, "Everything is cut, so there's no video to export.")
         files = []
         removed = E.removed_word_ids(p.edits, p.transcript.words, sr) if p.transcript else set()
         if body.wav:
-            files.append(render_plan(S.working_wav(p), plan, base.with_suffix(".wav")))
+            files.append(render_plan(S.working_wav(p), plan, Path(f"{base}.wav")))
         if body.fcpxml:
-            files.append(fcpxml_mod.write_fcpxml(p, plan, body.fcpxml_mode, fps, base.with_suffix(".fcpxml")))
+            files.append(fcpxml_mod.write_fcpxml(p, plan, body.fcpxml_mode, fps, Path(f"{base}.fcpxml")))
         if body.srt:
             srt_plan = plan
             if body.srt_timing == "timeline" and body.fcpxml_mode == "snapped":
                 srt_plan = E.snap_plan(plan, sr, fps, total=p.media.total_samples)
-            files.append(write_srt(p.transcript, srt_plan, sr, base.with_suffix(".srt"),
+            files.append(write_srt(p.transcript, srt_plan, sr, Path(f"{base}.srt"),
                                    body.words_per_caption or S.cfg.words_per_caption,
                                    body.max_chars or S.cfg.max_chars_per_line, body.speaker_names, removed))
         if body.txt:
-            files.append(write_txt(p.transcript, plan, sr, base.with_suffix(".txt"), removed))
-        return {"files": [str(f) for f in files], "out_dir": str(out_dir),
-                "duration": E.plan_length(plan) / sr}
+            files.append(write_txt(p.transcript, plan, sr, Path(f"{base}.txt"), removed))
+        result = {"files": [str(f) for f in files], "out_dir": str(out_dir),
+                  "duration": E.plan_length(plan) / sr, "job_id": None}
+        if not body.video:
+            return result
+
+        def render(job):  # minutes of work for long recordings: progress and cancel
+            job.progress(0.0, "Reading the sound…")
+            mp4 = render_video(p.media, S.working_wav(p), plan, Path(f"{base}.mp4"),
+                               S.store.dir(pid) / "cache", job.progress)
+            return {**result, "files": [str(mp4), *result["files"]]}
+        return {**result, "job_id": S.jobs.start("export", render, project=pid)}
 
     # ---------- local models ----------
     @app.get("/api/models")
@@ -565,6 +655,10 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     def pick_file():
         return {"path": _native_dialog("file")}
 
+    @app.post("/api/pick-files")
+    def pick_files():
+        return {"paths": list(_native_dialog("files") or [])}
+
     @app.post("/api/pick-folder")
     def pick_folder():
         return {"path": _native_dialog("folder")}
@@ -582,7 +676,7 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     return app
 
 
-def _native_dialog(kind: str) -> str | None:
+def _native_dialog(kind: str) -> str | tuple[str, ...] | None:
     """Windows file/folder picker (browsers can't reveal real paths)."""
     result: dict = {}
 
@@ -592,8 +686,9 @@ def _native_dialog(kind: str) -> str | None:
         root = tk.Tk()
         root.withdraw()
         root.attributes("-topmost", True)
-        if kind == "file":
-            result["path"] = filedialog.askopenfilename(
+        if kind in ("file", "files"):
+            ask = filedialog.askopenfilenames if kind == "files" else filedialog.askopenfilename
+            result["path"] = ask(
                 title="Choose audio or video",
                 filetypes=[("Media", "*.wav *.mp3 *.m4a *.aac *.flac *.ogg *.mp4 *.mov *.mkv *.mxf *.avi *.webm"),
                            ("All files", "*.*")])

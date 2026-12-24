@@ -37,8 +37,9 @@
   async function replaceAll() {
     if (!app.project || !find.trim()) return;
     try {
-      const r = await api.replaceAll(app.project.id, find.trim(), replace);
-      app.applyView(r.view);
+      const id = app.project.id;
+      const r = await api.replaceAll(id, find.trim(), replace);
+      app.applyView(r.view, id);
       app.toast(r.count ? `Replaced ${r.count}` : 'No matches', r.count ? 'success' : 'info');
     } catch (e) { app.error(e); }
   }
@@ -50,7 +51,7 @@
   }
 </script>
 
-<div class="find">
+<div class="find" data-panel="text">
   <Icon name="search" size={14} />
   <input class="field" placeholder="Find" bind:this={input} bind:value={find} onkeydown={keys} oninput={() => (at = 0)} />
   <span class="count mono">{hits.length ? `${at + 1}/${hits.length}` : '0'}</span>

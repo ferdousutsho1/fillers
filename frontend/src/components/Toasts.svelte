@@ -41,7 +41,7 @@
     animation: rise 260ms var(--ease);
   }
   .row { display: flex; align-items: center; gap: 10px; }
-  .text { flex: 1; }
+  .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
   .error .dot { background: var(--accent); }
   .success .dot { background: var(--text); }

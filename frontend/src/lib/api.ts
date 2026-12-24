@@ -1,5 +1,6 @@
 import type {
-  AppConfig, CutStyle, EditView, ExportRequest, FillerGroup, JobStatus, ModelInfo, ProjectResponse, ProjectSummary,
+  AppConfig, CutStyle, EditView, ExportRequest, ExportResult, FillerGroup, JobStatus, ModelInfo, ProjectResponse,
+  ProjectSummary, VersionList,
 } from './types';
 
 export class ApiError extends Error {}
@@ -38,6 +39,8 @@ export const api = {
   transcribe: (id: string, engine: string, model?: string | null) =>
     req<{ job_id: string }>('POST', `${P(id)}/transcribe`, { engine, model: model ?? null }),
   retime: (id: string) => req<{ job_id: string }>('POST', `${P(id)}/retime`),
+  /** Everything running now, whoever started it. */
+  jobs: () => req<JobStatus[]>('GET', '/api/jobs'),
   job: (jid: string) => req<JobStatus>('GET', `/api/jobs/${jid}`),
   cancelJob: (jid: string) => req<{ ok: boolean }>('POST', `/api/jobs/${jid}/cancel`),
 
@@ -50,10 +53,19 @@ export const api = {
   /** Cut an exact source range (from a waveform selection). */
   cutRange: (id: string, start: number, end: number) => req<EditView>('POST', `${P(id)}/cut-range`, { start, end }),
   restore: (id: string, start: number, end: number) => req<EditView>('POST', `${P(id)}/restore`, { start, end }),
+  /** Bring back exactly this source range, leaving the rest of its cut. */
+  expose: (id: string, start: number, end: number) => req<EditView>('POST', `${P(id)}/expose`, { start, end }),
   trim: (id: string, cut_id: string, start: number, end: number) =>
     req<EditView>('POST', `${P(id)}/trim`, { cut_id, start, end }),
   undo: (id: string) => req<EditView>('POST', `${P(id)}/undo`),
   redo: (id: string) => req<EditView>('POST', `${P(id)}/redo`),
+
+  versions: (id: string) => req<VersionList>('GET', `${P(id)}/versions`),
+  saveVersion: (id: string, name: string) => req<VersionList & { saved: string }>('POST', `${P(id)}/versions`, { name }),
+  restoreVersion: (id: string, vid: string) =>
+    req<ProjectResponse & { kept: string | null }>('POST', `${P(id)}/versions/${vid}/restore`),
+  renameVersion: (id: string, vid: string, name: string) => req<VersionList>('PATCH', `${P(id)}/versions/${vid}`, { name }),
+  deleteVersion: (id: string, vid: string) => req<VersionList>('DELETE', `${P(id)}/versions/${vid}`),
 
   fillers: (id: string) => req<Record<string, FillerGroup>>('GET', `${P(id)}/fillers`),
   removeFillers: (id: string, categories: string[], style: CutStyle = 'plain', ms: number | null = null) =>
@@ -75,9 +87,10 @@ export const api = {
     req<[number, number][]>('GET', `${P(id)}/peaks?start=${start}&end=${end}&buckets=${buckets}`),
 
   export: (id: string, body: ExportRequest) =>
-    req<{ files: string[]; out_dir: string; duration: number }>('POST', `${P(id)}/export`, body),
+    req<ExportResult>('POST', `${P(id)}/export`, body),
 
   pickFile: () => req<{ path: string | null }>('POST', '/api/pick-file'),
+  pickFiles: () => req<{ paths: string[] }>('POST', '/api/pick-files'),
   pickFolder: () => req<{ path: string | null }>('POST', '/api/pick-folder'),
   openFolder: (path: string) => req<{ ok: boolean }>('POST', '/api/open-folder', { media_path: path }),
 

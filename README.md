@@ -41,15 +41,59 @@ needed, into the models folder.
 - **Fillers** panel: um / uh / hm / mm ticked by default; tick others, step through with ▲▼, Remove or Remove all.
   Only the filler is removed — any pause after it stays. Fillers and repeated words are underlined in the text.
 - **Double-click a word** to fix its text (subtitles only, audio untouched); Fillers offers to replace the
-  other occurrences. **Ctrl+H**: find & replace.
-- **Space** play/pause · **J / L** ±5 s · **← / →** ±1 s · click a word to jump there (the timeline follows).
+  other occurrences. It stays highlighted on the timeline meanwhile. **Ctrl+H**: find & replace.
+- **Hotkeys follow the active panel** (the one with the faint glow). Click a panel to make it active, or set
+  Settings → Active panel to *Hover*. **Space** play/pause, **Esc** deselect and the Ctrl shortcuts (**Ctrl+S** saves a
+  version) work everywhere.
+  - Text: **J / L** ±5 s · **← / →** ±1 s · **K** pause · **Delete** cuts. Video: the same, without Delete.
+  - Waveform: **← / →** move one frame at a time (set 1–30 frames with the slider at the bottom right), skipping over
+    cuts; **J / K / L** and **Delete** as in the text. Audio-only projects use the frame rate from Settings.
+  - Fillers: **↑ / ↓** previous/next match · **Delete** removes it.
+- **Click a word** to select it: playback jumps there, and the timeline moves to it and frames it with its length.
+
+## Layout
+
+Text in the middle, video right, timeline below. The Fillers and Versions panel sits left of the text: drag it by its
+title bar to float it as a window (resize it from any edge or corner), and drop it on the left edge to dock it again.
+Drag any border to resize (double-click it to reset); sizes and places are remembered. **Alt+scroll** or **Ctrl+scroll** over the text makes it larger or smaller.
+
+## Several projects at once
+
+Open projects are tabs along the top. **+** opens more (choose several files at once to open each in its own tab), the
+**F** logo goes to the main menu, and a middle click or × closes a tab. Tabs come back the next time you start the app.
+
+**Transcribe All Projects** transcribes every open project that has no transcript yet. The gear beside it picks the model,
+which projects to run (tick finished ones to transcribe them again) and shows the total price for ElevenLabs. Local models
+run one project at a time; ElevenLabs uploads run together, up to four at once, and word timings are then lined up on
+this PC one project at a time. You can keep editing meanwhile.
+
+## Versions
+
+- **Versions** in the toolbar (or **Ctrl+S**) saves the transcript and every edit as they are now. Click a version to
+  go back to it; you stay at the same moment in the recording.
+- Nothing is lost when switching: unsaved work is kept as its own version first.
+- **Re-transcribe** with another model keeps both transcripts as versions, with their word and filler counts, so you
+  can switch between them and keep the better one.
+
+## Video
+
+Open a video like any recording (mp4, mov, mkv, mxf, avi, webm). The picture plays to the right of the text and
+follows every cut. **Scroll** over it to zoom, drag to move it, double-click to fit. Export **Cut video** for the finished file.
 
 ## Timeline
 
 - Shows the **final edit** (cut parts gone), with every word as a box on a strip above the waveform.
 - **Click** selects the word there (the nearest one in a pause) and moves the playhead; **drag on the words**
-  selects whole words; **drag on the waveform** selects an exact range. **Delete** cuts the selection. Words
-  selected in the text are highlighted on the timeline, and the other way round.
+  selects whole words; **drag on the waveform** selects an exact range. **Delete** cuts the selection; a click
+  on the timeline (or **Esc**) deselects it. Words selected in the text are highlighted on the timeline, and the other way round.
+- **Bring back part of a cut**: drag from its red line in the waveform. Drag right to let the piece before it run on,
+  or left to start the piece after it sooner. It snaps to each cut-out word, the picture shows the frame at the edge,
+  and it stops when everything cut there is back. **Esc** while dragging cancels.
+- Cutting neighbouring words one at a time leaves nothing behind: a leftover under 0.1 s between two cuts, with no kept
+  word in it, is closed automatically.
+- **Drag the playhead** by its line, or drag anywhere in the empty space above the waveform (the time
+  ruler, and the word strip between words); the picture and text follow. Hold it past an
+  end to keep going.
 - **Scroll** or **Ctrl+scroll** moves through time · **Alt+scroll** zooms (down to 0.5 ms per pixel) ·
   **Shift+scroll** makes it taller or shorter (or drag its top edge). The height is remembered.
 - **Original** (top right) shows the whole recording with cuts shaded: drag a cut's red edges to trim it to the sample.
@@ -70,6 +114,8 @@ lengths are in Settings.
 
 ## Export (Ctrl+E)
 
+- **Cut video (.mp4)** — the finished video, picture and sound together, at the source's size and frame rate
+  (H.264, or HEVC for 10-bit footage; uses the NVIDIA card when there is one). Picture stays within a frame of the sound.
 - **Cut audio (.wav)** — sample-accurate, exactly what you hear. The precise way into Resolve.
 - **Resolve timeline (.fcpxml)** — editable clips on your original file (File → Import → Timeline).
   Resolve snaps cuts to frames, so this one is frame-accurate (see `docs/superpowers/notes/resolve-fcpxml-test.md`).

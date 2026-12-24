@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { editor } from '../lib/editor.svelte';
@@ -19,6 +19,8 @@
   });
   const deleted = $derived(deletedWords(words, app.keepRanges, sr, app.project?.edits?.cuts ?? []));
 
+  const zoom = $derived(editor.layout.text);
+  let editing = $state<{ i: number; text: string; x: number; y: number; w: number } | null>(null);
   let scroller = $state<HTMLDivElement | null>(null);
   let content = $state<HTMLDivElement | null>(null);
   let scrollTop = $state(0);
@@ -28,8 +30,39 @@
 
   // Estimated heights until measured; reset when the paragraphs or the column width change.
   $effect(() => {
-    const perLine = Math.max(4, Math.floor(width / 70));
-    heights = paras.map((p) => 18 + (p.speakerStart ? 30 : 0) + Math.ceil((p.last - p.first + 1) / perLine) * 31);
+    const perLine = Math.max(4, Math.floor(Math.min(width, 760 * zoom) / (70 * zoom)));
+    heights = paras.map((p) => 18 + (p.speakerStart ? 30 : 0) + Math.ceil((p.last - p.first + 1) / perLine) * 31 * zoom);
+  });
+
+  // Resizing or zooming the text keeps the paragraph being read at the top.
+  let anchored = '';
+  $effect.pre(() => {
+    const key = `${zoom} ${width}`;
+    if (key === anchored) return;
+    const first = !anchored;
+    anchored = key;
+    untrack(() => {
+      editing = null;
+      if (first || !scroller || !scroller.scrollTop || !heights.length) return;
+      const top = scroller.scrollTop;
+      let pi = 0;
+      while (pi < heights.length - 1 && prefix[pi + 1] <= top) pi++;
+      const into = Math.min(1, (top - prefix[pi]) / Math.max(1, heights[pi]));
+      const put = () => { if (scroller) scroller.scrollTop = prefix[pi] + into * heights[pi]; };
+      tick().then(() => { put(); requestAnimationFrame(put); });
+    });
+  });
+
+  function onWheel(e: WheelEvent) {
+    if (!e.altKey && !e.ctrlKey) return;
+    e.preventDefault(); // Ctrl+scroll would zoom the whole page
+    editor.zoomText(Math.exp(-(e.deltaY || e.deltaX) * 0.0012));
+  }
+  $effect(() => {
+    const el = scroller;
+    if (!el) return;
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
   });
 
   const prefix = $derived(prefixSums(heights));
@@ -79,6 +112,21 @@
     if (r) scrollToWord(r.index);
   });
 
+  // Another version or transcript of the same recording: stay at the moment being listened to.
+  let lastTranscript: { id: string | undefined; words: Word[] } | null = null;
+  $effect(() => {
+    const now = { id: app.project?.id, words };
+    const before = lastTranscript;
+    lastTranscript = now;
+    if (!before || before.id !== now.id || before.words === now.words) return;
+    editing = null;
+    tick().then(() => {
+      curIndex = -1;
+      player.refresh();
+      if (curIndex >= 0) scrollToWord(curIndex);
+    });
+  });
+
   // ---------- current word (direct DOM updates: no re-render at 60 fps) ----------
   let curIndex = -1;
   const offTick = player.onTick((sample) => {
@@ -87,7 +135,7 @@
     content?.querySelector('.w.now')?.classList.remove('now');
     curIndex = i;
     content?.querySelector(`.w[data-i="${i}"]`)?.classList.add('now');
-    if (player.playing && editor.follow && i >= 0) scrollToWord(i, 'nearest');
+    if ((player.playing || editor.scrubbing) && editor.follow && i >= 0) scrollToWord(i, 'nearest');
   });
   onDestroy(() => { offTick(); });
   $effect(() => {
@@ -121,7 +169,8 @@
     const sel = window.getSelection();
     const action = domSelectionAction({
       hasRange: !!sel && sel.rangeCount > 0, collapsed: !sel || sel.isCollapsed, inside: !!sel && content.contains(sel.anchorNode),
-    }, editor.selection, editor.selectionSource);
+      onSelected: !!sel?.anchorNode?.parentElement?.closest('.w.sel'),
+    }, editor.selection);
     if (action === 'select') {
       const r = selectedWords();
       if (r) editor.selectWords(r[0], r[1], 'transcript');
@@ -148,7 +197,7 @@
     }
     scrollToWord(sel.first, 'nearest');
     tick().then(() => requestAnimationFrame(() => {
-      if (!content) return;
+      if (!content || editor.selection !== sel) return; // deselected or replaced meanwhile
       const spans = [...content.querySelectorAll<HTMLElement>('.w')].filter((el) => {
         const i = Number(el.dataset.i);
         return i >= sel.first && i <= sel.last;
@@ -195,19 +244,26 @@
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) return;
     const el = (e.target as HTMLElement).closest<HTMLElement>('.w');
-    if (!el) return;
-    player.seek(Math.round(words[Number(el.dataset.i)].start * sr));
-    editor.revealPlayhead++;
+    if (!el) { editor.clearSelection(); return; }
+    const i = Number(el.dataset.i);
+    pickWord(i);
+    player.seek(Math.round(words[i].start * sr));
+  }
+
+  /** Select one word here and on the timeline, and bring it into view there. */
+  function pickWord(i: number) {
+    editor.selectWords(i, i, 'transcript');
+    editor.revealWord++;
   }
 
   // ---------- text correction ----------
-  let editing = $state<{ i: number; text: string; x: number; y: number; w: number } | null>(null);
 
   function onDblClick(e: MouseEvent) {
     const el = (e.target as HTMLElement).closest<HTMLElement>('.w');
     if (!el || !scroller) return;
     const i = Number(el.dataset.i);
-    if (words[i].kind !== 'word') return;
+    pickWord(i); // stays highlighted here and on the timeline while it's corrected
+    if (words[i].kind !== 'word') { window.getSelection()?.removeAllRanges(); return; }
     const r = el.getBoundingClientRect();
     const host = scroller.getBoundingClientRect();
     window.getSelection()?.removeAllRanges();
@@ -225,14 +281,14 @@
     const id = app.project.id;
     try {
       const r = await api.correct(id, ed.i, text);
-      app.applyView(r);
+      app.applyView(r, id);
       if (r.other_occurrences > 0) {
         const n = r.other_occurrences;
         app.toast(`Changed “${r.original}” → “${text}”. ${n} more in the project.`, 'info', {
           label: `Replace all ${n}`,
           run: async () => {
             const res = await api.replaceAll(id, r.original, text);
-            app.applyView(res.view);
+            app.applyView(res.view, id);
             app.toast(`Replaced ${res.count} more`, 'success');
           },
         }, 9000);
@@ -255,10 +311,12 @@
     await app.edit(() => api.renameSpeaker(app.project!.id, r.id, r.name.trim()));
   }
 
+  const selFirst = $derived(editor.selection?.kind === 'words' ? editor.selection.first : 0);
+  const selLast = $derived(editor.selection?.kind === 'words' ? editor.selection.last : -1);
   const display = (w: Word) => (w.corrected ?? w.text);
 </script>
 
-<div class="scroller" class:hide-deleted={editor.hideDeleted} bind:this={scroller} onscroll={onScroll}>
+<div class="scroller" style="--zoom:{zoom}" class:hide-deleted={editor.hideDeleted} bind:this={scroller} onscroll={onScroll}>
   <div class="spacer" style="height:{vis.total}px">
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="content" bind:this={content} style="transform:translateY({vis.offsetTop}px)"
@@ -277,7 +335,7 @@
           <p>{#each { length: p.last - p.first + 1 } as _, k}{@const i = p.first + k}{@const w = words[i]}<span
               class="w" data-i={i} class:del={deleted.has(i)} class:ev={w.kind === 'event'}
               class:fil={editor.highlighted.has(i)} class:u={editor.underlined.has(i)}
-              class:rsel={editor.rangeWords.has(i)}
+              class:rsel={editor.rangeWords.has(i)} class:sel={i >= selFirst && i <= selLast}
               class:match={editor.current !== null && i >= editor.current.first && i <= editor.current.last}
               class:fixed={w.corrected !== null}>{display(w)}</span>{' '}{/each}</p>
         </div>
@@ -295,10 +353,10 @@
 
 <style>
   .scroller { position: relative; height: 100%; overflow-y: auto; overflow-x: hidden; }
-  .spacer { position: relative; max-width: 760px; margin: 0 auto; padding: 0 40px; }
+  .spacer { position: relative; max-width: calc(760px * var(--zoom)); margin: 0 auto; padding: 0 40px; }
   .content { will-change: transform; padding-top: 28px; }
   .para { padding: 0 0 18px; }
-  p { margin: 0; font: 400 21px/1.48 var(--font-read); letter-spacing: 0.002em; }
+  p { margin: 0; font: 400 calc(21px * var(--zoom))/1.48 var(--font-read); letter-spacing: 0.002em; }
 
   .spk {
     display: block; border: 0; background: none; padding: 6px 0 4px;
@@ -308,8 +366,8 @@
   .spk-edit { font: 600 12px var(--font-ui); padding: 4px 6px; margin: 2px 0 4px; border: 1px solid var(--accent);
     background: var(--surface); border-radius: var(--r-sm); }
 
-  .w { cursor: text; border-radius: 3px; transition: color 100ms; }
-  .w:hover { background: var(--hover); }
+  .w { cursor: text; border-radius: 3px; transition: color 100ms, background 80ms, box-shadow 80ms; }
+  .w:hover { background: var(--word-hover); box-shadow: 0 0 0 2px var(--word-hover); }
   .w.ev { color: var(--muted); font-style: italic; font-size: 0.86em; }
   .w.fixed { text-decoration: underline dotted var(--faint); text-underline-offset: 5px; }
   .w.del {
@@ -322,10 +380,13 @@
     text-underline-offset: 4px;
   }
   .w.rsel { background: var(--accent-soft); }
+  .w.sel { background: var(--word-sel); box-shadow: 0 0 0 2px var(--word-sel); }
+  .w.sel::selection { background: transparent; }
   .w.fil { background: var(--marker); box-shadow: 0 0 0 1px var(--marker); }
   .w.match { background: var(--marker-strong); box-shadow: 0 0 0 2px var(--marker-strong); }
   :global(.w.now) { color: var(--accent); }
   :global(.w.del.now) { color: var(--faint); }
+  :global(.w.sel.now) { color: var(--text); }
 
   .word-editor {
     position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 4px;
@@ -337,6 +398,5 @@
 
   @media (max-width: 700px) {
     .spacer { padding: 0 18px; }
-    p { font-size: 18px; }
   }
 </style>

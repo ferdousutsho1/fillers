@@ -116,6 +116,7 @@ export interface FillerGroup {
 export interface JobStatus {
   id: string;
   kind: string;
+  project: string | null; // the project it works on
   state: 'running' | 'done' | 'failed' | 'cancelled';
   progress: number;
   message: string;
@@ -135,7 +136,35 @@ export interface ModelInfo {
   job_id: string | null;
 }
 
+export interface VersionInfo {
+  id: string;
+  name: string;
+  created: string;
+  kind: 'manual' | 'auto';
+  engine: string;
+  model: string;
+  label: string; // the model's display name
+  words: number;
+  fillers: number;
+  cuts: number;
+  duration: number; // edited length, seconds
+}
+
+export interface VersionList {
+  versions: VersionInfo[]; // newest first
+  current: string | null; // identical to the project as it is now
+  base: string | null; // what the project was last saved to or restored from
+}
+
+export interface ExportResult {
+  files: string[];
+  out_dir: string;
+  duration: number;
+  job_id: string | null; // set while a video is still rendering
+}
+
 export interface ExportRequest {
+  video: boolean;
   wav: boolean;
   fcpxml: boolean;
   fcpxml_mode: 'precise' | 'snapped';

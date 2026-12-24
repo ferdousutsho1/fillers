@@ -9,6 +9,7 @@ class Player {
   private engine: PlaybackEngine | null = null;
   private projectId: string | null = null;
   private raf = 0;
+  private places = new Map<string, number>(); // where each project's playhead was left
   private listeners = new Set<(sample: number) => void>();
 
   attach() {
@@ -27,10 +28,13 @@ class Player {
     this.engine.onError = (msg) => app.toast(msg, 'error', undefined, 8000);
     this.engine.setSegments(app.segments);
     this.sample = 0;
+    const left = this.places.get(id);
+    if (left) this.seek(Math.min(left, p.media.total_samples));
   }
 
   detach() {
     cancelAnimationFrame(this.raf);
+    if (this.projectId) this.places.set(this.projectId, this.current());
     this.engine?.dispose();
     this.engine = null;
     this.projectId = null;
@@ -68,6 +72,12 @@ class Player {
   onTick(fn: (sample: number) => void) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  /** Tell listeners the position again (the words under it changed). */
+  refresh() {
+    this.sample = this.current();
+    this.emit();
   }
 
   private emit() {

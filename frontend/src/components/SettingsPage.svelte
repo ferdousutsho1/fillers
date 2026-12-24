@@ -1,6 +1,8 @@
 <script lang="ts">
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
+  import { editor } from '../lib/editor.svelte';
+  import type { ActivateOn } from '../lib/panels';
   import type { FillerCategory } from '../lib/types';
   import Icon from './Icon.svelte';
   import ThemeToggle from './ThemeToggle.svelte';
@@ -111,6 +113,15 @@
             <option value="dark">Black</option>
             <option value="light">White</option>
           </select>
+        </div>
+        <div>
+          <label class="lbl" for="actv">Active panel</label>
+          <select id="actv" class="field" value={editor.panels.activateOn}
+            onchange={(e) => editor.setPanels({ activateOn: (e.target as HTMLSelectElement).value as ActivateOn })}>
+            <option value="click">Click a panel to select it</option>
+            <option value="hover">Hover over a panel to select it</option>
+          </select>
+          <p class="hint">The active panel glows faintly and gets the hotkeys.</p>
         </div>
       </div>
     </section>
